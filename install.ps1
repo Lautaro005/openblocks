@@ -2,6 +2,10 @@
 #
 #   irm https://raw.githubusercontent.com/Lautaro005/openblocks/main/install.ps1 | iex
 #
+# The in-app update runs it with OPENBLOCKS_WAIT_PID and OPENBLOCKS_RESTART: it downloads first,
+# then closes the app, waits until it is gone, installs and opens it again (the old one if the
+# update failed), and writes ~\.openblocks\update-result.json for the app to show.
+#
 # Remove it (your vaults and ~\.openblocks stay):
 #   $env:OPENBLOCKS_UNINSTALL = "1"; irm https://raw.githubusercontent.com/Lautaro005/openblocks/main/install.ps1 | iex
 param([switch]$Uninstall)
@@ -9,6 +13,9 @@ $ErrorActionPreference = "Stop"
 $Repo = if ($env:OPENBLOCKS_REPO) { $env:OPENBLOCKS_REPO } else { "Lautaro005/openblocks" }
 $BinDir = Join-Path $HOME ".local\bin"
 $Dirs = @("$env:LOCALAPPDATA\OpenBlocks", "$env:LOCALAPPDATA\Programs\OpenBlocks")
+$ObHome = if ($env:OPENBLOCKS_HOME) { $env:OPENBLOCKS_HOME } else { Join-Path $HOME ".openblocks" }
+$WaitPid = $env:OPENBLOCKS_WAIT_PID
+$Restart = ($env:OPENBLOCKS_RESTART -eq "1") -or [bool]$WaitPid
 
 function Say($m) { Write-Host "▸ $m" -ForegroundColor DarkYellow }
 function Ok($m) { Write-Host "✓ $m" -ForegroundColor DarkGreen }
@@ -30,14 +37,45 @@ $rel = Invoke-RestMethod -Uri "https://api.github.com/repos/$Repo/releases/lates
 $asset = $rel.assets | Where-Object { $_.name -match "x64-setup\.exe$" } | Select-Object -First 1
 if (-not $asset) { throw "Release $($rel.tag_name) has no Windows installer yet." }
 
+function Find-Exe { Get-ChildItem $Dirs -Filter "openblocks.exe" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1 }
+
+function Write-Result($ok, $msg) {
+  if (-not $Restart) { return }
+  New-Item -ItemType Directory -Force -Path $ObHome | Out-Null
+  @{ ok = $ok; version = "$($rel.tag_name)".TrimStart("v"); message = "$msg"; at = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() } |
+    ConvertTo-Json -Compress | Set-Content -Path (Join-Path $ObHome "update-result.json") -Encoding UTF8
+}
+
+# Closes the running app and waits until it is really gone (a process that is still exiting keeps
+# the single-instance lock, and the new one would just focus it and quit).
+function Stop-App {
+  if ($WaitPid) {
+    $p = Get-Process -Id ([int]$WaitPid) -ErrorAction SilentlyContinue
+    if ($p) { $p.CloseMainWindow() | Out-Null; $p.WaitForExit(5000) | Out-Null }
+  }
+  Get-Process openblocks -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+  Wait-Process -Name openblocks -Timeout 15 -ErrorAction SilentlyContinue
+  Start-Sleep -Milliseconds 500
+}
+
 $tmp = Join-Path $env:TEMP "openblocks-setup.exe"
 Say "Downloading OpenBlocks $($rel.tag_name)"
 Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $tmp -UseBasicParsing
-Get-Process openblocks -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
-Start-Process $tmp -ArgumentList "/S" -Wait
-Remove-Item $tmp -ErrorAction SilentlyContinue
+Stop-App
+try {
+  $p = Start-Process $tmp -ArgumentList "/S" -Wait -PassThru
+  if ($p.ExitCode -ne 0) { throw "the installer exited with code $($p.ExitCode)" }
+} catch {
+  Write-Result $false "$_"
+  # The app was closed for the update: open the old one again so it never just disappears.
+  $old = Find-Exe
+  if ($Restart -and $old) { Start-Process $old.FullName }
+  throw
+} finally {
+  Remove-Item $tmp -ErrorAction SilentlyContinue
+}
 
-$exe = Get-ChildItem $Dirs -Filter "openblocks.exe" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+$exe = Find-Exe
 New-Item -ItemType Directory -Force -Path $BinDir | Out-Null
 $shim = Join-Path $BinDir "openblocks.cmd"
 if ($exe) {
@@ -53,4 +91,5 @@ if ($userPath -notlike "*$BinDir*") {
   Say "Added $BinDir to your PATH (open a new terminal to use 'openblocks')"
 }
 Ok "Installed OpenBlocks $($rel.tag_name). Find it in the Start menu or run: openblocks"
+Write-Result $true "installed $($rel.tag_name)"
 if ($exe -and -not $env:OPENBLOCKS_NO_OPEN) { Start-Process $exe.FullName }

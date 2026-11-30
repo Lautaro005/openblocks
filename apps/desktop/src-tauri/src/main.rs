@@ -121,6 +121,7 @@ fn update(uninstall: bool) {
 }
 
 fn desktop(port: u16) {
+    openblocks_core::set_desktop();
     // The server runs on its own runtime thread; the window loads it like any page.
     let rt = Arc::new(tokio::runtime::Runtime::new().expect("tokio"));
     let real = rt.block_on(async {

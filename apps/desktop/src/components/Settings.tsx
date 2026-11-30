@@ -670,7 +670,7 @@ function AiTab() {
   return (
     <section>
       <h3>{t("IA")}</h3>
-      <p className="muted">{t("OpenBlocks no tiene servidores ni cuentas: usa los modelos que ya tenés. Con Ollama o LM Studio nada sale de tu equipo.")}</p>
+      <p className="muted">{t("OpenBlocks no tiene servidores ni cuentas: usa los modelos que ya tenés. Con Ollama, LM Studio o llama.cpp nada sale de tu equipo.")}</p>
       <Row label={t("Modelo predeterminado")} hint={t("Para el chat y las acciones del editor.")}>
         <ModelPicker value={ai.model} models={st.models} onChange={(id) => save({ model: id })} wide />
       </Row>
@@ -701,6 +701,7 @@ function AiTab() {
       <Row label="LM Studio" hint="lmstudio.ai">
         <input className="input" defaultValue={ai.lmstudio_url} onBlur={(e) => save({ lmstudio_url: e.target.value.trim() })} />
       </Row>
+      <LlamaCpp ai={ai} save={save} />
       <p className="muted xs">{t("Claude Code y Codex se detectan solos si están instalados: usan tu sesión y tu suscripción.")}</p>
       <LocalModels />
 
@@ -979,6 +980,61 @@ function fmtSize(b: number) {
   return b > 1e9 ? `${(b / 1e9).toFixed(1)} GB` : `${Math.round(b / 1e6)} MB`;
 }
 
+/** llama.cpp: the Llama app or llama-server, and the model files they downloaded. */
+function LlamaCpp({ ai, save }: { ai: any; save: (p: any) => Promise<void> }) {
+  const [l, setL] = useState<Awaited<ReturnType<typeof api.llamacpp>> | null>(null);
+  const [open, setOpen] = useState(false);
+  const load = () => api.llamacpp().then(setL).catch(() => {});
+  useEffect(() => {
+    load();
+  }, [ai.llamacpp_url, ai.llamacpp_models, ai.llamacpp_key]);
+  const gb = (n: number) => (n / 1e9).toFixed(n > 1e10 ? 0 : 1) + " GB";
+  return (
+    <>
+      <Row label="llama.cpp" hint={t("La app Llama o llama-server. Vacío: busca en 127.0.0.1:9931 y :8080.")}>
+        <input className="input" defaultValue={ai.llamacpp_url} placeholder="http://127.0.0.1:9931" onBlur={(e) => save({ llamacpp_url: e.target.value.trim() })} />
+      </Row>
+      <Row label={t("Clave de llama.cpp")} hint={t("Solo si lo abriste con --api-key. Nunca sale de tu equipo.")}>
+        <Secret value={ai.llamacpp_key ?? ""} placeholder={t("opcional")} onSave={(v) => save({ llamacpp_key: v })} />
+      </Row>
+      <Row label={t("Carpeta de modelos GGUF")} hint={t("Además de los que bajaron la app Llama y llama.cpp.")}>
+        <input className="input" defaultValue={ai.llamacpp_models} placeholder="~/models" onBlur={(e) => save({ llamacpp_models: e.target.value.trim() })} />
+      </Row>
+      {l && (
+        <div className="llama-box muted xs">
+          <Brand name="llama.cpp" size={14} />
+          <span>
+            {l.server
+              ? t("Conectado a {u}: {n} modelos.", { u: l.server.replace("http://", ""), n: l.served.length })
+              : t("La app Llama no está abierta.")}{" "}
+            {l.files.length > 0 &&
+              (l.engine
+                ? t("{n} archivos de modelo en tu disco, listos para usar.", { n: l.files.length })
+                : t("{n} archivos de modelo en tu disco: bajá llama.cpp abajo para usarlos sin la app.", { n: l.files.length }))}
+          </span>
+          {l.files.length > 0 && (
+            <button className="btn ghost xs" onClick={() => setOpen(!open)}>
+              {open ? t("Ocultar") : t("Ver")}
+            </button>
+          )}
+          <button className="btn ghost xs" onClick={load}>
+            <ArrowsClockwise size={12} />
+          </button>
+        </div>
+      )}
+      {open && l && (
+        <ul className="llama-files xs">
+          {l.files.map((f) => (
+            <li key={f.path} title={f.path}>
+              <b>{f.name}</b> <span className="muted">{gb(f.size)}{f.vision ? " · " + t("visión") : ""}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </>
+  );
+}
+
 function LocalModels() {
   const st = useStore();
   const [m, setM] = useState<any>(null);
@@ -1156,8 +1212,13 @@ function About() {
               disabled={running}
               onClick={async () => {
                 setRunning(true);
-                await api.updateRun();
-                st.toast(t("Instalando la versión nueva. La app se va a reiniciar."), "ok");
+                try {
+                  await api.updateRun();
+                  st.toast(t("Bajando la versión nueva. La app se cierra y se vuelve a abrir sola en unos segundos."), "ok");
+                } catch (e: any) {
+                  setRunning(false);
+                  st.toast(e.message, "error");
+                }
               }}
             >
               {running ? t("Actualizando…") : t("Actualizar")}

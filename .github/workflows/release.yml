@@ -1,16 +1,115 @@
 name: Release
 
+# Publishing a version is just bumping it on main (Cargo.toml, tauri.conf.json and package.json, plus
+# its CHANGELOG.md entry): this workflow creates and pushes the tag `vX.Y.Z` itself, builds the three
+# systems into a draft release with the changelog as notes, and publishes it once every installer is
+# up. So no tag has to be pushed by hand (cloud sessions can't push tags). Pushing a tag by hand, or
+# running it from the Actions tab, still works; a version that is already published is skipped.
+
 on:
   push:
+    branches: [main]
     tags: ["v*"]
+    paths:
+      - Cargo.toml
+      - apps/desktop/src-tauri/tauri.conf.json
+      - apps/desktop/package.json
+      - .github/workflows/release.yml
   workflow_dispatch:
 
 permissions:
   contents: write
 
+concurrency:
+  group: release
+  cancel-in-progress: false
+
 jobs:
+  prepare:
+    name: Tag and draft release
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      skip: ${{ steps.version.outputs.skip }}
+      release_id: ${{ steps.release.outputs.id }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Version
+        id: version
+        run: |
+          V="$(jq -r .version apps/desktop/src-tauri/tauri.conf.json)"
+          C="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)"
+          P="$(jq -r .version apps/desktop/package.json)"
+          if [ "$V" != "$C" ] || [ "$V" != "$P" ]; then
+            echo "::error::The versions differ: tauri.conf.json $V, Cargo.toml $C, package.json $P"
+            exit 1
+          fi
+          if ! grep -q "^## \[$V\]" CHANGELOG.md; then
+            echo "::error::CHANGELOG.md has no entry for $V"
+            exit 1
+          fi
+          case "$GITHUB_REF" in
+            refs/tags/v*) [ "${GITHUB_REF#refs/tags/v}" = "$V" ] || { echo "::error::Tag $GITHUB_REF_NAME but the app says $V"; exit 1; } ;;
+          esac
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          # Published already (a push to main that doesn't change the version): nothing to do.
+          published="$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=50" \
+            --jq "[.[] | select(.tag_name == \"v$V\" and .draft == false)] | length")"
+          if [ "$published" != "0" ]; then
+            echo "v$V is already released."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Push the tag
+        if: steps.version.outputs.skip != 'true'
+        run: |
+          V="${{ steps.version.outputs.version }}"
+          if git rev-parse -q --verify "refs/tags/v$V" >/dev/null; then
+            echo "Tag v$V already exists at $(git rev-list -n1 "v$V")."
+          else
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git tag -a "v$V" -m "OpenBlocks $V" "$GITHUB_SHA"
+            git push origin "refs/tags/v$V"
+            echo "Pushed tag v$V at $GITHUB_SHA."
+          fi
+      - name: Draft release with the changelog
+        id: release
+        if: steps.version.outputs.skip != 'true'
+        run: |
+          V="${{ steps.version.outputs.version }}"
+          {
+            awk -v v="$V" '
+              index($0, "## [" v "]") == 1 { on = 1; next }
+              on && /^## \[/ { exit }
+              on { print }
+            ' CHANGELOG.md | sed -e '/./,$!d'
+            printf '\n---\n\nInstall from a terminal:\n\n'
+            printf -- '- macOS / Linux: `curl -fsSL https://raw.githubusercontent.com/%s/main/install.sh | sh`\n' "$GITHUB_REPOSITORY"
+            printf -- '- Windows (PowerShell): `irm https://raw.githubusercontent.com/%s/main/install.ps1 | iex`\n\n' "$GITHUB_REPOSITORY"
+            printf 'Or download the installer for your system below. Already installed? Settings → About → Update, or `openblocks update`.\n'
+          } > "$RUNNER_TEMP/notes.md"
+          cat "$RUNNER_TEMP/notes.md"
+          ID="$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=50" \
+            --jq "[.[] | select(.tag_name == \"v$V\")][0].id // empty")"
+          if [ -n "$ID" ]; then
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/$ID" -F "body=@$RUNNER_TEMP/notes.md" > /dev/null
+          else
+            ID="$(gh api -X POST "repos/$GITHUB_REPOSITORY/releases" \
+              -f tag_name="v$V" -f name="OpenBlocks v$V" -F draft=true \
+              -F "body=@$RUNNER_TEMP/notes.md" --jq .id)"
+          fi
+          echo "id=$ID" >> "$GITHUB_OUTPUT"
+
   desktop:
     name: Desktop (${{ matrix.name }})
+    needs: prepare
+    if: needs.prepare.outputs.skip != 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -27,6 +126,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: v${{ needs.prepare.outputs.version }}
       - name: Linux dependencies
         if: runner.os == 'Linux'
         run: |
@@ -67,23 +168,13 @@ jobs:
           else
             echo "APPLE_SIGNING_IDENTITY=-" >> "$GITHUB_ENV"
           fi
-      - name: Build and publish
+      - name: Build and upload to the draft release
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           projectPath: apps/desktop
-          tagName: v__VERSION__
-          releaseName: OpenBlocks v__VERSION__
-          releaseBody: |
-            Install from a terminal:
-
-            - macOS / Linux: `curl -fsSL https://raw.githubusercontent.com/Lautaro005/openblocks/main/install.sh | sh`
-            - Windows (PowerShell): `irm https://raw.githubusercontent.com/Lautaro005/openblocks/main/install.ps1 | iex`
-
-            Or download the installer for your system below. What's new: https://lautaro005.github.io/openblocks/changelog.html
-          releaseDraft: false
-          prerelease: false
+          releaseId: ${{ needs.prepare.outputs.release_id }}
           args: ${{ matrix.args }}
       - name: Check the macOS signature
         if: runner.os == 'macOS'
@@ -91,3 +182,18 @@ jobs:
           APP="$(ls -d target/universal-apple-darwin/release/bundle/macos/*.app | head -n1)"
           codesign --verify --deep --strict --verbose=2 "$APP"
           codesign -d -r- "$APP"
+
+  publish:
+    name: Publish
+    needs: [prepare, desktop]
+    if: needs.prepare.outputs.skip != 'true'
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      # Only now does "latest" point to the new version, so the installers (and the in-app update)
+      # never see a release without its downloads.
+      - name: Publish the release
+        run: |
+          gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/${{ needs.prepare.outputs.release_id }}" \
+            -F draft=false -f make_latest=true --jq '.html_url'

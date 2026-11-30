@@ -10,15 +10,17 @@
 - Local server: `http://127.0.0.1:47880` (loopback only; `X-OpenBlocks: 1` header required for writes)
 - Data: pages in the vault; history, trash and chats in `<vault>/.openblocks/`; settings in `~/.openblocks/settings.json`
 - Markdown: `[[wikilinks]]`, `![[embeds]]`, `> [!note]` callouts, `- [ ]` tasks, `==highlights==`, `#tags`, YAML frontmatter properties, `<details>` toggles
-- MCP tools: search_pages, read_page, list_pages, backlinks, create_page, edit_page, set_property, write_artifact, write_spreadsheet (+ web_search, web_fetch, brain_search, lumina_search with `--with`)
+- MCP tools: search_pages, read_page, list_pages, backlinks, create_page, edit_page, set_property, write_artifact, write_spreadsheet (+ web_search, web_fetch, brain_search, brain_skills, brain_read, lumina_search with `--with`)
 - Editor: ⌘F / Ctrl+F find and replace (case, whole word, regex); drag a rectangle from the margin to select blocks; up to 4 columns (`<div class="ob-columns">` + `<div class="ob-column">`), toggle headings (`<details data-heading="2">`), headings 1-4
 - HTML artifacts: `.html` files shown running in the app (View/Code toggle), sandboxed (no network except jsDelivr/cdnjs/unpkg/esm.sh CDNs); spreadsheets linked with `<meta name="openblocks-data" content="file.xlsx">` are read with `openblocks.table()`, `openblocks.rows()`, `openblocks.sheets()`; embed with `![[file.html|height]]`
 - Spreadsheets: .xlsx/.csv/.tsv editor with formulas (SUM/SUMA, AVERAGE/PROMEDIO, IF/SI…); PDFs in a built-in pdf.js viewer
 - Tabs: optional (Settings → General → Tabs), ⌘T / ⌘⌥W, Ctrl+Tab, ⌘-click in the sidebar opens in a new tab
-- Folders can open on an HTML page of their own (folder view → HTML page); `/page` makes a linked page; the right panel (preview, AI, history) is resizable
+- Folders can open on an HTML page of their own (folder view → HTML page); `/page` makes a linked page; `/lumina`, `/brain` and `/skill` insert Lumina meetings, brain notes and brain skills (or run a skill with the AI); the right panel (preview, AI, history) is resizable
 - Appearance: Settings → Appearance (theme, palette, accent, fonts, text size, line spacing, page width, interface zoom)
 - Sidebar: resizable, floats over the page when hidden; folders open by name and sort by name, date, type or by hand
 - Import from Notion: Settings → Import (integration token or the `.zip` export) into a new vault folder
+- AI models: Ollama, LM Studio, llama.cpp (the Llama app at 127.0.0.1:9931 or llama-server at :8080, plus downloaded GGUF files), Claude Code, Codex, Anthropic, OpenAI-compatible, OpenRouter, OpenCue agents, local Gemma 4
+- Releases: bumping the version on main makes the Release workflow tag, build and publish it
 - No accounts, no telemetry, no servers of its own
 
 ## Docs

@@ -2,7 +2,8 @@
 //!
 //! Everything that is not the desktop window lives here: the Markdown vault on disk, the in-memory
 //! index (titles, links, tags, properties, full text), file previews, page history and trash, the AI
-//! chat with its agents, the family integrations (brain, Lumina, OpenCue, AI WorkStudio), the local
+//! chat with its agents (and llama.cpp's models), the family integrations (brain, Lumina, OpenCue, AI
+//! WorkStudio), the local
 //! HTTP server the UI talks to and the stdio MCP server other agents use.
 
 pub mod ai;
@@ -10,6 +11,7 @@ pub mod artifact;
 pub mod family;
 pub mod http;
 pub mod import;
+pub mod llamacpp;
 pub mod localai;
 pub mod markdown;
 pub mod mcp_client;
@@ -33,6 +35,17 @@ use tokio::sync::broadcast;
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const DEFAULT_PORT: u16 = 47880;
 pub const REPO: &str = "Lautaro005/openblocks";
+
+static DESKTOP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Marks this process as the desktop app (not `openblocks serve`): an in-app update then reopens it.
+pub fn set_desktop() {
+    DESKTOP.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn is_desktop() -> bool {
+    DESKTOP.load(std::sync::atomic::Ordering::Relaxed)
+}
 
 /// Something the UI should know about right away (sent over `/api/events`).
 #[derive(Clone, Debug, serde::Serialize)]

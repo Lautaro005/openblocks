@@ -226,13 +226,18 @@ pub async fn models(st: &Shared, refresh: bool) -> Vec<Value> {
         format!("{lms}/v1/models"),
         format!("{openai_base}/models"),
     );
-    let (o, l, oa) = tokio::join!(get_json(&u1, None), get_json(&u2, None), async {
-        if s.ai.openai_key.is_empty() {
-            None
-        } else {
-            get_json(&u3, Some(&s.ai.openai_key)).await
-        }
-    });
+    let (o, l, oa, lc) = tokio::join!(
+        get_json(&u1, None),
+        get_json(&u2, None),
+        async {
+            if s.ai.openai_key.is_empty() {
+                None
+            } else {
+                get_json(&u3, Some(&s.ai.openai_key)).await
+            }
+        },
+        crate::llamacpp::server(&s)
+    );
     for x in o
         .as_ref()
         .and_then(|v| v["models"].as_array())
@@ -267,6 +272,40 @@ pub async fn models(st: &Shared, refresh: bool) -> Vec<Value> {
                     true,
                 ));
             }
+        }
+    }
+    // llama.cpp: what the Llama app (or llama-server) serves, then the model files it downloaded
+    // that it is not serving right now, run with our own llama-server.
+    let served: Vec<String> = lc.map(|(_, m)| m).unwrap_or_default();
+    for n in &served {
+        out.push(m(
+            format!("llamacpp:{n}"),
+            n.clone(),
+            "llama.cpp",
+            true,
+            true,
+        ));
+    }
+    if crate::localai::any_llama_bin().is_some() {
+        let s2 = s.clone();
+        let files = tokio::task::spawn_blocking(move || crate::llamacpp::model_files(&s2))
+            .await
+            .unwrap_or_default();
+        for f in files {
+            let stem = f.name.to_lowercase();
+            if served.iter().any(|x| {
+                let x = x.to_lowercase();
+                x == stem || x.ends_with(&format!("/{stem}")) || x.ends_with(&format!(":{stem}"))
+            }) {
+                continue;
+            }
+            out.push(m(
+                format!("gguf:{}", f.path.to_string_lossy()),
+                f.name,
+                "llama.cpp",
+                true,
+                true,
+            ));
         }
     }
     if util::which("claude").is_some() {
@@ -376,6 +415,7 @@ pub async fn models(st: &Shared, refresh: bool) -> Vec<Value> {
             "anthropic" => "Anthropic API",
             "ollama" => "Ollama",
             "lmstudio" => "LM Studio",
+            "llamacpp" => "llama.cpp",
             "claude" => "Claude Code",
             "codex" => "Codex",
             _ => "OpenAI",
@@ -385,7 +425,7 @@ pub async fn models(st: &Shared, refresh: bool) -> Vec<Value> {
                 c.clone(),
                 rest.to_string(),
                 provider,
-                matches!(p, "ollama" | "lmstudio"),
+                matches!(p, "ollama" | "lmstudio" | "llamacpp"),
                 true,
             ));
         }
@@ -503,6 +543,9 @@ fn route(s: &Settings, model: &str) -> Result<Route> {
         "claude" => r("claude", "", ""),
         "codex" => r("codex", "", ""),
         "local" => r("local", "", ""),
+        // Resolved when the chat starts (the server's address is found then): see `resolve`.
+        "llamacpp" => r("llamacpp", "", ""),
+        "gguf" => r("gguf", "", ""),
         "opencue" => {
             let p = family::opencue_profile(name)
                 .ok_or_else(|| anyhow::anyhow!("no encontré el agente {name} en OpenCue"))?;
@@ -551,6 +594,40 @@ fn route(s: &Settings, model: &str) -> Result<Route> {
         }
         p => bail!("proveedor desconocido: {p}"),
     })
+}
+
+/// Models that run on this computer and need starting or finding first: the local Gemma 4, a
+/// llama.cpp server (the Llama app) and GGUF files run with our own llama-server.
+async fn resolve(s: &Settings, r: &mut Route) -> Result<()> {
+    match r.kind {
+        "local" => {
+            r.base = crate::localai::chat_base().await?;
+            r.kind = "openai";
+        }
+        "llamacpp" => {
+            let (base, key) = crate::llamacpp::chat_base(s).await?;
+            r.base = base;
+            r.key = key;
+            r.kind = "openai";
+        }
+        "gguf" => {
+            let s2 = s.clone();
+            let path = r.model.clone();
+            let f = tokio::task::spawn_blocking(move || crate::llamacpp::file_for(&s2, &path))
+                .await
+                .ok()
+                .flatten()
+                .ok_or_else(|| {
+                    anyhow::anyhow!("ya no encuentro ese modelo de llama.cpp en el disco")
+                })?;
+            r.base = crate::localai::gguf_base(&f).await?;
+            // llama-server answers for the one model it loaded, whatever the name.
+            r.model = f.name;
+            r.kind = "openai";
+        }
+        _ => {}
+    }
+    Ok(())
 }
 
 // ---------- prompt ----------
@@ -637,7 +714,7 @@ pub fn system_prompt(v: &Vault, s: &Settings, req: &SendReq, o: &PromptOpts) -> 
             p.push_str("- Web is on: use web_search and web_fetch for current or outside facts, and cite the URLs you used.\n");
         }
         if req.pills.iter().any(|x| x == "brain") {
-            p.push_str("- brain is on: brain_search is the user's long-term memory (profile, projects, saved sources). Use it for facts about them and their work.\n");
+            p.push_str("- brain is on: brain_search is the user's long-term memory (profile, projects, saved sources). Use it for facts about them and their work. brain_skills lists their skills (how they like recurring tasks done) and brain_read opens a note or skill: when the user names a skill, or one fits the task, read it and follow its steps.\n");
         }
         if req.pills.iter().any(|x| x == "lumina") {
             p.push_str("- Lumina is on: lumina_search has the user's meetings and transcripts. Cite the meeting title and date.\n");
@@ -948,10 +1025,7 @@ async fn run_model(
         }
         texts.push(t.unwrap_or_default());
     }
-    if r.kind == "local" {
-        r.base = crate::localai::chat_base().await?;
-        r.kind = "openai";
-    }
+    resolve(s, &mut r).await?;
     let ctx = tools::Ctx {
         vault: v.clone(),
         settings: s.clone(),
@@ -1051,10 +1125,7 @@ pub async fn inline(
         bail!("elegí un modelo de IA en Ajustes → IA");
     }
     let mut r = route(&s, &model)?;
-    if r.kind == "local" {
-        r.base = crate::localai::chat_base().await?;
-        r.kind = "openai";
-    }
+    resolve(&s, &mut r).await?;
     let lang = if s.english() {
         "Use the language of the text (default English)."
     } else {

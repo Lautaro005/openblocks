@@ -48,6 +48,12 @@ pub struct AiSettings {
     pub model: String,
     pub ollama_url: String,
     pub lmstudio_url: String,
+    /// llama.cpp server (the Llama app or `llama-server`). Empty: try 127.0.0.1:9931, then :8080.
+    pub llamacpp_url: String,
+    /// Optional key for a llama.cpp server started with `--api-key` (sent only to this computer).
+    pub llamacpp_key: String,
+    /// Extra folder with GGUF model files to offer, besides llama.cpp's and the Llama app's.
+    pub llamacpp_models: String,
     pub openai_key: String,
     pub openai_base: String,
     pub anthropic_key: String,
@@ -99,6 +105,9 @@ impl Default for AiSettings {
             model: String::new(),
             ollama_url: "http://127.0.0.1:11434".into(),
             lmstudio_url: "http://127.0.0.1:1234".into(),
+            llamacpp_url: String::new(),
+            llamacpp_key: String::new(),
+            llamacpp_models: String::new(),
             openai_key: String::new(),
             openai_base: "https://api.openai.com/v1".into(),
             anthropic_key: String::new(),
@@ -151,7 +160,12 @@ impl Settings {
     pub fn public(&self) -> Value {
         let mut v = serde_json::to_value(self).unwrap_or(Value::Null);
         if let Some(ai) = v.get_mut("ai").and_then(|a| a.as_object_mut()) {
-            for k in ["openai_key", "anthropic_key", "openrouter_key"] {
+            for k in [
+                "openai_key",
+                "anthropic_key",
+                "openrouter_key",
+                "llamacpp_key",
+            ] {
                 let set = ai
                     .get(k)
                     .and_then(|x| x.as_str())
@@ -178,10 +192,12 @@ impl Settings {
                 ("openai_key", self.ai.openai_key.clone()),
                 ("anthropic_key", self.ai.anthropic_key.clone()),
                 ("openrouter_key", self.ai.openrouter_key.clone()),
+                ("llamacpp_key", self.ai.llamacpp_key.clone()),
             ] {
                 let field = match k {
                     "openai_key" => &mut s.ai.openai_key,
                     "anthropic_key" => &mut s.ai.anthropic_key,
+                    "llamacpp_key" => &mut s.ai.llamacpp_key,
                     _ => &mut s.ai.openrouter_key,
                 };
                 if field == "•••" {

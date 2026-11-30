@@ -108,6 +108,8 @@ export function AiPanel() {
   useEffect(() => {
     if (!st.aiSeed) return;
     setText((x) => (st.aiSeed!.text ? st.aiSeed!.text + x : x));
+    const add = st.aiSeed.pills ?? [];
+    if (add.length) setPills((p) => [...new Set([...p, ...add])]);
     setTimeout(() => ta.current?.focus(), 30);
   }, [st.aiSeed]);
 
@@ -671,6 +673,8 @@ function providerOf(id: string) {
       ollama: "Ollama",
       local: "Gemma (local)",
       lmstudio: "LM Studio",
+      llamacpp: "llama.cpp",
+      gguf: "llama.cpp",
       claude: "Claude Code",
       codex: "Codex",
       anthropic: "Anthropic API",

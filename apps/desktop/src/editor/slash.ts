@@ -11,6 +11,8 @@ export type SlashHooks = {
   newPage: (editor: Editor) => void;
   ai: (editor: Editor) => void;
   template: (editor: Editor) => void;
+  /** Search Lumina, brain or brain's skills and bring the result into the page. */
+  family: (editor: Editor, source: "lumina" | "brain" | "skills") => void;
 };
 
 const del = (e: Editor, r: Range) => e.chain().focus().deleteRange(r);
@@ -117,6 +119,36 @@ export function slashItems(hooks: SlashHooks) {
       },
     },
     {
+      group: "Familia",
+      title: "Desde Lumina",
+      hint: "reuniones, notas, archivos",
+      icon: "brand:lumina",
+      run: (e, r) => {
+        del(e, r).run();
+        hooks.family(e, "lumina");
+      },
+    },
+    {
+      group: "Familia",
+      title: "Desde brain",
+      hint: "tu memoria",
+      icon: "brand:brain",
+      run: (e, r) => {
+        del(e, r).run();
+        hooks.family(e, "brain");
+      },
+    },
+    {
+      group: "Familia",
+      title: "Skill de brain",
+      hint: "usar con IA o insertar",
+      icon: "brand:brain",
+      run: (e, r) => {
+        del(e, r).run();
+        hooks.family(e, "skills");
+      },
+    },
+    {
       group: "IA",
       title: "Preguntarle a la IA",
       hint: "⌘J",
@@ -154,6 +186,9 @@ export function slashItems(hooks: SlashHooks) {
     "Fecha de hoy": "date today fecha hoy",
     Plantilla: "template plantilla",
     "Preguntarle a la IA": "ai ask chat ia claude gpt",
+    "Desde Lumina": "lumina meeting reunion reuniones transcript transcripcion notas importar import family familia",
+    "Desde brain": "brain memoria memory nota note importar import family familia",
+    "Skill de brain": "skill skills brain habilidad receta procedimiento acceso family familia",
   };
   return (query: string): SuggestItem[] => {
     const q = query.toLowerCase().normalize("NFD").replace(/\p{Diacritic}/gu, "");
