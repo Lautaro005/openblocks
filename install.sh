@@ -6,7 +6,8 @@
 # Options (after `sh -s --`)
 #   --user        macOS: install into ~/Applications instead of /Applications
 #   --build       build from source instead of downloading a release (needs git, node, cargo)
-#   --restart     open the app when done (used by the in-app update button)
+#   --restart     open the app when done, also if the update fails (used by the in-app update button)
+#   --wait-pid N  close the running app (process N) only after the download, and wait until it is gone
 #   --uninstall   remove OpenBlocks (your vaults and ~/.openblocks stay)
 #
 # What it does
@@ -22,8 +23,10 @@ OS="$(uname -s)"
 ARCH="$(uname -m)"
 USER_ONLY=0
 BUILD=0
-RESTART=0
+RESTART="${OPENBLOCKS_RESTART:-0}"
 UNINSTALL=0
+WAIT_PID="${OPENBLOCKS_WAIT_PID:-}"
+OB_HOME="${OPENBLOCKS_HOME:-$HOME/.openblocks}"
 
 c_ink='\033[1m'; c_gold='\033[38;2;232;176;74m'; c_ok='\033[38;2;47;125;70m'; c_dim='\033[2m'; c_off='\033[0m'
 say()  { printf "${c_gold}▸${c_off} %s\n" "$1"; }
@@ -36,8 +39,9 @@ while [ $# -gt 0 ]; do
     --user) USER_ONLY=1 ;;
     --build) BUILD=1 ;;
     --restart) RESTART=1 ;;
+    --wait-pid) shift; WAIT_PID="${1:-}" ;;
     --uninstall) UNINSTALL=1 ;;
-    -h|--help) sed -n '2,16p' "$0" 2>/dev/null || true; exit 0 ;;
+    -h|--help) sed -n '2,17p' "$0" 2>/dev/null || true; exit 0 ;;
     *) fail "unknown option: $1" ;;
   esac
   shift
@@ -71,20 +75,96 @@ printf "\n  ${c_ink}OpenBlocks${c_off} ${c_dim}— block notes, in your own fold
 need curl
 
 TMP="$(mktemp -d)"
+LAUNCHED=0
+DONE=0
+STOPPED=0
+TAG=""
+
+# Tells the reopened app how the update went (Settings → About shows it once).
+result() { # $1 = ok|error, $2 = message
+  if [ "$RESTART" = 1 ] || [ -n "$WAIT_PID" ]; then
+    mkdir -p "$OB_HOME" 2>/dev/null || true
+    msg="$(printf '%s' "$2" | tr '"\\' "''" | tr -d '\n')"
+    printf '{"ok": %s, "version": "%s", "message": "%s", "at": %s}\n' \
+      "$([ "$1" = ok ] && echo true || echo false)" "$(printf '%s' "$TAG" | sed 's/^v//')" "$msg" "$(date +%s)" \
+      > "$OB_HOME/update-result.json" 2>/dev/null || true
+  fi
+}
+
+launch() {
+  [ "$LAUNCHED" = 1 ] && return 0
+  LAUNCHED=1
+  [ -n "${OPENBLOCKS_NO_OPEN:-}" ] && return 0
+  if [ "$OS" = "Darwin" ]; then
+    [ -d "$APP" ] && open "$APP" >/dev/null 2>&1 || true
+  elif [ -x "$APP" ]; then
+    if [ -x "$BIN_DIR/openblocks" ]; then
+      ( cd / && nohup "$BIN_DIR/openblocks" >/dev/null 2>&1 & ) || true
+    else
+      ( cd / && nohup "$APP" >/dev/null 2>&1 & ) || true
+    fi
+  fi
+}
+
 cleanup() {
+  code=$?
   if [ -n "${MNT:-}" ]; then hdiutil detach "$MNT" -quiet >/dev/null 2>&1 || true; fi
   rm -rf "$TMP"
+  # The in-app update closed the app: open it again whatever happened (the new version, or the
+  # old one if the update failed), so it never just disappears.
+  if [ "$DONE" = 0 ] && [ "$STOPPED" = 1 ]; then
+    result error "the update stopped (code $code); see $OB_HOME/update.log"
+    [ "$RESTART" = 1 ] && launch
+  fi
 }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT
+trap 'exit 130' INT TERM HUP
+
+# Closes the running app and waits until it is really gone: a process that is still exiting
+# would keep the single-instance lock and the new one would just focus it and quit.
+stop_app() {
+  STOPPED=1
+  if [ -n "$WAIT_PID" ] && kill -0 "$WAIT_PID" 2>/dev/null; then
+    kill -TERM "$WAIT_PID" 2>/dev/null || true
+    i=0
+    while kill -0 "$WAIT_PID" 2>/dev/null && [ $i -lt 50 ]; do sleep 0.2; i=$((i + 1)); done
+    kill -KILL "$WAIT_PID" 2>/dev/null || true
+  fi
+  pkill -x openblocks 2>/dev/null || true
+  i=0
+  while pgrep -x openblocks >/dev/null 2>&1 && [ $i -lt 50 ]; do sleep 0.2; i=$((i + 1)); done
+  pkill -9 -x openblocks 2>/dev/null || true
+  sleep 0.5
+}
 
 install_bundle_mac() { # $1 = folder that contains OpenBlocks.app
   [ -d "$1/$APP_NAME.app" ] || fail "unexpected download contents"
   mkdir -p "$APP_DIR"
-  # Quit a running copy so the bundle can be replaced.
-  pkill -x openblocks 2>/dev/null && sleep 1 || true
-  rm -rf "$APP"
-  cp -R "$1/$APP_NAME.app" "$APP"
-  xattr -dr com.apple.quarantine "$APP" 2>/dev/null || true
+  # Copy next to the old one first, then swap: if macOS refuses to replace the app, the old
+  # one is still whole and opens again.
+  NEW="$APP_DIR/.$APP_NAME.app.new"
+  rm -rf "$NEW"
+  ditto "$1/$APP_NAME.app" "$NEW" 2>/dev/null || cp -R "$1/$APP_NAME.app" "$NEW" || fail "could not copy the app to $APP_DIR"
+  xattr -dr com.apple.quarantine "$NEW" 2>/dev/null || true
+  stop_app
+  if [ -d "$APP" ]; then
+    if ! mv "$APP" "$TMP/old.app" 2>/dev/null; then
+      rm -rf "$NEW"
+      fail "macOS did not let the installer replace $APP. Allow it in System Settings → Privacy & Security → App Management, or run: openblocks update"
+    fi
+  fi
+  if ! mv "$NEW" "$APP"; then
+    mv "$TMP/old.app" "$APP" 2>/dev/null || true
+    fail "could not put the new app in $APP"
+  fi
+}
+
+install_appimage() { # $1 = the downloaded AppImage
+  mkdir -p "$APP_DIR"
+  cp "$1" "$APP.new" || fail "could not write $APP_DIR"
+  chmod +x "$APP.new"
+  stop_app
+  mv -f "$APP.new" "$APP" || fail "could not replace $APP"
 }
 
 if [ "$BUILD" = 1 ]; then
@@ -98,9 +178,7 @@ if [ "$BUILD" = 1 ]; then
     install_bundle_mac "$TMP/src/target/release/bundle/macos"
   else
     (cd "$TMP/src/apps/desktop" && npx tauri build --bundles appimage) || fail "build failed"
-    mkdir -p "$APP_DIR"
-    cp "$(ls "$TMP"/src/target/release/bundle/appimage/*.AppImage | head -n1)" "$APP"
-    chmod +x "$APP"
+    install_appimage "$(ls "$TMP"/src/target/release/bundle/appimage/*.AppImage | head -n1)"
   fi
   TAG="source ($BRANCH)"
 else
@@ -126,10 +204,7 @@ else
     hdiutil detach "$MNT" -quiet >/dev/null 2>&1 || true
     MNT=""
   else
-    mkdir -p "$APP_DIR"
-    pkill -x openblocks 2>/dev/null || true
-    mv "$TMP/download" "$APP"
-    chmod +x "$APP"
+    install_appimage "$TMP/download"
   fi
 fi
 
@@ -181,8 +256,7 @@ case ":$PATH:" in
     printf '    echo '\''export PATH="%s:$PATH"'\'' >> ~/.%src && exec $SHELL\n' "$BIN_DIR" "$(basename "${SHELL:-sh}")"
     ;;
 esac
-if [ -z "${OPENBLOCKS_NO_OPEN:-}" ]; then
-  if [ "$OS" = "Darwin" ]; then open "$APP" 2>/dev/null || true
-  elif [ "$RESTART" = 1 ]; then "$BIN_DIR/openblocks" || true
-  fi
-fi
+DONE=1
+result ok "installed $TAG"
+# macOS always opens the app after installing; Linux only when asked (the in-app update).
+if [ "$OS" = "Darwin" ] || [ "$RESTART" = 1 ]; then launch; fi

@@ -60,6 +60,19 @@ export function App() {
     if (!st.status?.vault || localStorage.getItem("ob-walk") === "1") setWalk(true);
   }, [st.ready]);
 
+  // After an in-app update the installer leaves a note on how it went: say it once.
+  useEffect(() => {
+    if (!st.ready) return;
+    api
+      .updateResult()
+      .then((r) => {
+        if (!r.result) return;
+        if (r.result.ok) st.toast(t("OpenBlocks se actualizó a la versión {v}.", { v: r.version }), "ok");
+        else st.toast(t("No se pudo actualizar: {m}", { m: r.result.message || "" }), "error");
+      })
+      .catch(() => {});
+  }, [st.ready]);
+
   // Global shortcuts.
   useEffect(() => {
     const k = (e: KeyboardEvent) => {

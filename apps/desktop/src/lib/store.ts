@@ -50,7 +50,7 @@ type State = {
   /** Bumped when files change on disk, with which ones. */
   external: { n: number; paths: string[] };
   /** Text to send to the AI panel when it opens. */
-  aiSeed: { text: string; n: number } | null;
+  aiSeed: { text: string; n: number; pills?: string[] } | null;
   renaming: string | null;
 
   boot(): Promise<void>;
@@ -71,7 +71,8 @@ type State = {
   newFile(folder: string, kind: "html" | "xlsx"): Promise<void>;
   setPanel(p: Panel): void;
   togglePanel(kind: "ai"): void;
-  askAI(text: string): void;
+  /** Opens the AI chat with `text` ready to send; `pills` turns on those sources (brain, lumina, web). */
+  askAI(text: string, pills?: string[]): void;
   saveSettings(patch: any): Promise<void>;
   toast(text: string, kind?: Toast["kind"], action?: Toast["action"]): void;
   dismiss(id: number): void;
@@ -358,8 +359,8 @@ export const useStore = create<State>((set, get) => ({
   togglePanel(kind) {
     set((s) => ({ panel: s.panel?.kind === kind ? null : { kind } }));
   },
-  askAI(text) {
-    set((s) => ({ panel: { kind: "ai" }, aiSeed: { text, n: (s.aiSeed?.n ?? 0) + 1 } }));
+  askAI(text, pills) {
+    set((s) => ({ panel: { kind: "ai" }, aiSeed: { text, n: (s.aiSeed?.n ?? 0) + 1, pills } }));
   },
 
   async saveSettings(patch) {

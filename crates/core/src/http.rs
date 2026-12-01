@@ -806,6 +806,32 @@ async fn ai_models(State(st): State<Shared>, Query(q): Query<PathQ>) -> R {
     Ok(Json(json!(ai::models(&st, q.refresh).await)))
 }
 
+/// What Settings → AI shows about llama.cpp: the server that answers, its models, and the model
+/// files found on disk (with whether there is a llama-server to run them).
+async fn llamacpp_status(State(st): State<Shared>) -> R {
+    let s = st.settings.read().unwrap().clone();
+    let server = crate::llamacpp::server(&s).await;
+    let s2 = s.clone();
+    let (files, dirs) = tokio::task::spawn_blocking(move || {
+        (
+            crate::llamacpp::model_files(&s2),
+            crate::llamacpp::model_dirs(&s2)
+                .into_iter()
+                .filter(|d| d.is_dir())
+                .collect::<Vec<_>>(),
+        )
+    })
+    .await
+    .unwrap_or_default();
+    Ok(Json(json!({
+        "server": server.as_ref().map(|x| &x.0),
+        "served": server.map(|x| x.1).unwrap_or_default(),
+        "files": files.iter().map(|f| json!({"name": f.name, "path": f.path, "size": f.size, "vision": f.mmproj.is_some()})).collect::<Vec<_>>(),
+        "dirs": dirs,
+        "engine": crate::localai::any_llama_bin().is_some(),
+    })))
+}
+
 fn sse_from(
     rx: tokio::sync::mpsc::UnboundedReceiver<Value>,
 ) -> Sse<impl Stream<Item = Result<SseEvent, Infallible>>> {
@@ -965,6 +991,30 @@ async fn family_search(State(st): State<Shared>, Query(q): Query<PathQ>) -> R {
     Ok(Json(json!(r)))
 }
 
+/// brain's skills (`name=skills`) or any of its notes, by title, description, tags or path.
+async fn family_brain_notes(Query(q): Query<PathQ>) -> R {
+    let skills = q.name == "skills";
+    let limit = q.limit.unwrap_or(40).clamp(1, 100);
+    let r = tokio::task::spawn_blocking(move || family::brain_notes(&q.q, skills, limit))
+        .await
+        .unwrap_or_default();
+    Ok(Json(
+        json!({"notes": r, "vault": family::brain_vault().is_dir()}),
+    ))
+}
+
+async fn family_brain_note(Query(q): Query<PathQ>) -> R {
+    let (note, body) = tokio::task::spawn_blocking(move || family::brain_note(&q.path))
+        .await
+        .map_err(|e| anyhow::anyhow!("{e}"))??;
+    Ok(Json(json!({"note": note, "body": body})))
+}
+
+async fn family_lumina_recent(State(st): State<Shared>) -> R {
+    let s = st.settings.read().unwrap().clone();
+    Ok(Json(json!(family::lumina_recent(&s, 12).await?)))
+}
+
 async fn family_workstudio(Json(b): Json<Value>) -> R {
     family::workstudio_register(b["on"].as_bool().unwrap_or(true))?;
     ok()
@@ -1003,36 +1053,101 @@ fn version_gt(a: &str, b: &str) -> bool {
     p(a) > p(b)
 }
 
-/// Runs the installer again (the same one-liner the user installed with) in the background.
+/// Runs the installer again (the same one-liner the user installed with), detached from this
+/// process so it outlives the app it replaces. In the desktop app it is told which process to wait
+/// for (`--wait-pid`): it downloads first, then closes the app, waits until it is really gone,
+/// swaps it and opens the new version. If anything fails it opens the old one again, so the app
+/// never just disappears. `update-result.json` tells the reopened app how it went.
 async fn update_run() -> R {
+    let pid = std::process::id();
+    let desktop = crate::is_desktop();
+    let _ = std::fs::remove_file(util::home_dir().join("update-result.json"));
     let cmd = if cfg!(windows) {
         format!(
             "irm https://raw.githubusercontent.com/{}/main/install.ps1 | iex",
             crate::REPO
         )
     } else {
+        let flags = if desktop {
+            format!(" -s -- --restart --wait-pid {pid}")
+        } else {
+            String::new()
+        };
         format!(
-            "curl -fsSL https://raw.githubusercontent.com/{}/main/install.sh | sh -s -- --restart",
+            "curl -fsSL https://raw.githubusercontent.com/{}/main/install.sh | sh{flags}",
             crate::REPO
         )
     };
-    let mut c = if cfg!(windows) {
-        let mut c = util::command("powershell");
-        c.args(["-NoProfile", "-Command", &cmd]);
-        c
-    } else {
-        let mut c = util::command("sh");
-        c.args(["-c", &cmd]);
+    let log = util::home_dir().join("update.log");
+    let _ = std::fs::create_dir_all(util::home_dir());
+    let build = || {
+        let mut c = if cfg!(windows) {
+            let mut c = util::command("powershell");
+            c.args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", &cmd]);
+            c
+        } else {
+            let mut c = util::command("sh");
+            c.args(["-c", &cmd]);
+            c
+        };
+        c.stdin(std::process::Stdio::null());
+        if desktop {
+            c.env("OPENBLOCKS_WAIT_PID", pid.to_string())
+                .env("OPENBLOCKS_RESTART", "1");
+        } else {
+            c.env("OPENBLOCKS_NO_OPEN", "1");
+        }
+        if let Ok(f) = std::fs::File::create(&log) {
+            if let Ok(f2) = f.try_clone() {
+                c.stdout(f).stderr(f2);
+            }
+        }
         c
     };
-    let log = util::home_dir().join("update.log");
-    if let Ok(f) = std::fs::File::create(&log) {
-        if let Ok(f2) = f.try_clone() {
-            c.stdout(f).stderr(f2);
-        }
+    let mut c = build();
+    detach(&mut c, true);
+    if c.spawn().is_err() {
+        // Some job objects on Windows don't allow breaking away: run it without that flag.
+        let mut c = build();
+        detach(&mut c, false);
+        c.spawn()?;
     }
-    c.spawn()?;
     ok()
+}
+
+/// Makes the installer its own process group (Unix) or a process that outlives this one's job
+/// (Windows), so closing the app does not take the installer with it.
+#[allow(unused_variables)]
+fn detach(c: &mut std::process::Command, breakaway: bool) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        c.process_group(0);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+        const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
+        let mut f = CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP;
+        if breakaway {
+            f |= CREATE_BREAKAWAY_FROM_JOB;
+        }
+        c.creation_flags(f);
+    }
+}
+
+/// How the last in-app update went (written by the installer). Read once: the file is removed.
+async fn update_result() -> R {
+    let p = util::home_dir().join("update-result.json");
+    let v = std::fs::read_to_string(&p)
+        .ok()
+        .and_then(|t| serde_json::from_str::<Value>(&t).ok());
+    if v.is_some() {
+        let _ = std::fs::remove_file(&p);
+    }
+    Ok(Json(json!({"result": v, "version": crate::VERSION})))
 }
 
 // ---------- import ----------
@@ -1221,6 +1336,7 @@ pub fn router(st: Shared, port: u16) -> Router {
         .route("/api/templates", get(templates))
         .route("/api/events", get(events))
         .route("/api/ai/models", get(ai_models))
+        .route("/api/llamacpp", get(llamacpp_status))
         .route("/api/ai/send", post(ai_send))
         .route("/api/ai/inline", post(ai_inline))
         .route("/api/ai/stop", post(ai_stop))
@@ -1232,8 +1348,12 @@ pub fn router(st: Shared, port: u16) -> Router {
         .route("/api/family/open", post(family_open))
         .route("/api/family/brain/save", post(family_brain_save))
         .route("/api/family/search", get(family_search))
+        .route("/api/family/brain/notes", get(family_brain_notes))
+        .route("/api/family/brain/note", get(family_brain_note))
+        .route("/api/family/lumina/recent", get(family_lumina_recent))
         .route("/api/family/workstudio", post(family_workstudio))
         .route("/api/update", get(update_check).post(update_run))
+        .route("/api/update/result", get(update_result))
         .route("/api/quit", post(quit))
         .route("/api/remote", get(remote_get).put(remote_put))
         .route("/api/remote/token", post(remote_token))

@@ -326,6 +326,176 @@ pub async fn brain_search(s: &Settings, q: &str, k: usize) -> Result<Vec<Value>>
     Ok(r["hits"].as_array().cloned().unwrap_or_default())
 }
 
+/// brain's vault (its Markdown notes). Read-only here: writes go through brain's own MCP tools.
+pub fn brain_vault() -> PathBuf {
+    std::env::var("BRAIN_VAULT")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| brain_home().join("vault"))
+}
+
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct BrainNote {
+    /// Path inside brain's vault, with `/`.
+    pub path: String,
+    pub title: String,
+    pub description: String,
+    /// brain's note type (Skill, Project, Memory, File…).
+    pub kind: String,
+    pub tags: Vec<String>,
+}
+
+fn prop_str(props: &[(String, Value)], k: &str) -> String {
+    props
+        .iter()
+        .find(|(n, _)| n == k)
+        .and_then(|(_, v)| v.as_str().map(|s| s.to_string()))
+        .unwrap_or_default()
+}
+
+fn brain_note_at(
+    root: &std::path::Path,
+    abs: &std::path::Path,
+    head_only: bool,
+) -> Option<(BrainNote, String)> {
+    let rel = abs
+        .strip_prefix(root)
+        .ok()?
+        .to_string_lossy()
+        .replace('\\', "/");
+    let text = if head_only {
+        // The frontmatter is at the top: no need to read big notes whole.
+        use std::io::Read;
+        let mut buf = vec![0u8; 4096];
+        let n = std::fs::File::open(abs).ok()?.read(&mut buf).ok()?;
+        String::from_utf8_lossy(&buf[..n]).into_owned()
+    } else {
+        std::fs::read_to_string(abs).ok()?
+    };
+    let p = crate::markdown::split(&text);
+    let stem = abs
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let mut title = prop_str(&p.props, "title");
+    if title.is_empty() {
+        title = crate::markdown::first_heading(&p.body).unwrap_or_default();
+    }
+    if title.is_empty() {
+        title = prop_str(&p.props, "name");
+    }
+    if title.is_empty() || (head_only && title.len() > 200) {
+        title = stem;
+    }
+    let tags = p
+        .props
+        .iter()
+        .find(|(n, _)| n == "tags")
+        .and_then(|(_, v)| v.as_array().cloned())
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|t| t.as_str().map(|s| s.to_string()))
+        .collect();
+    Some((
+        BrainNote {
+            path: rel,
+            title,
+            description: prop_str(&p.props, "description"),
+            kind: prop_str(&p.props, "type"),
+            tags,
+        },
+        p.body,
+    ))
+}
+
+fn fold(s: &str) -> String {
+    s.to_lowercase()
+        .chars()
+        .map(|c| match c {
+            'á' | 'à' | 'ä' => 'a',
+            'é' | 'è' | 'ë' => 'e',
+            'í' | 'ì' | 'ï' => 'i',
+            'ó' | 'ò' | 'ö' => 'o',
+            'ú' | 'ù' | 'ü' => 'u',
+            c => c,
+        })
+        .collect()
+}
+
+/// Notes in brain's vault whose title, description, tags or path have every word of `q`.
+/// `skills_only` keeps the skills (`skills/` or `type: Skill`). Best matches (title) first.
+pub fn brain_notes(q: &str, skills_only: bool, limit: usize) -> Vec<BrainNote> {
+    let root = brain_vault();
+    if !root.is_dir() {
+        return vec![];
+    }
+    let words: Vec<String> = fold(q).split_whitespace().map(|w| w.to_string()).collect();
+    let mut out: Vec<(usize, BrainNote)> = vec![];
+    for e in walkdir::WalkDir::new(&root)
+        .max_depth(8)
+        .into_iter()
+        .filter_entry(|e| e.depth() == 0 || !e.file_name().to_string_lossy().starts_with('.'))
+        .flatten()
+    {
+        if !e.file_type().is_file()
+            || !e
+                .path()
+                .extension()
+                .is_some_and(|x| x.eq_ignore_ascii_case("md"))
+        {
+            continue;
+        }
+        let in_skills = e
+            .path()
+            .strip_prefix(&root)
+            .ok()
+            .and_then(|r| r.components().next())
+            .is_some_and(|c| c.as_os_str() == "skills");
+        let Some((n, _)) = brain_note_at(&root, e.path(), true) else {
+            continue;
+        };
+        // A skill outside `skills/` still says so in its frontmatter.
+        if skills_only && !in_skills && !n.kind.eq_ignore_ascii_case("skill") {
+            continue;
+        }
+        if skills_only && in_skills && n.path.to_lowercase().ends_with("readme.md") {
+            continue;
+        }
+        let title = fold(&n.title);
+        let hay = format!(
+            "{title} {} {} {}",
+            fold(&n.description),
+            fold(&n.tags.join(" ")),
+            fold(&n.path)
+        );
+        if !words.iter().all(|w| hay.contains(w.as_str())) {
+            continue;
+        }
+        let score = words.iter().filter(|w| title.contains(w.as_str())).count();
+        out.push((score, n));
+    }
+    out.sort_by(|a, b| {
+        b.0.cmp(&a.0)
+            .then_with(|| a.1.title.to_lowercase().cmp(&b.1.title.to_lowercase()))
+    });
+    out.into_iter().take(limit).map(|(_, n)| n).collect()
+}
+
+/// One note of brain's vault, with its body (frontmatter removed). Only `.md` files inside it.
+pub fn brain_note(path: &str) -> Result<(BrainNote, String)> {
+    let root = brain_vault();
+    if path.contains("..") || path.starts_with('/') || path.contains('\\') || !path.ends_with(".md")
+    {
+        bail!("nota de brain inválida");
+    }
+    let abs = root.join(path);
+    let real = std::fs::canonicalize(&abs).map_err(|_| anyhow!("no encontré esa nota en brain"))?;
+    let real_root = std::fs::canonicalize(&root)?;
+    if !real.starts_with(&real_root) {
+        bail!("nota de brain inválida");
+    }
+    brain_note_at(&root, &abs, false).ok_or_else(|| anyhow!("no pude leer esa nota de brain"))
+}
+
 fn uv() -> String {
     util::which("uv")
         .or_else(|| {
@@ -417,6 +587,54 @@ pub async fn lumina_search(s: &Settings, q: &str, k: usize) -> Result<Vec<Value>
             json!({"text": util::clip(h["text"].as_str().unwrap_or(""), 1500), "title": h["title"],
                    "kind": h["collection"], "date": h["date"], "path": h["path"]})
         })
+        .collect())
+}
+
+/// Lumina's recent meetings (newest first), for the `/` menu before anything is typed. Lumina's
+/// list is read loosely (field names changed between versions); empty if it is closed.
+pub async fn lumina_recent(s: &Settings, k: usize) -> Result<Vec<Value>> {
+    let url = format!("{}/api/meetings", s.family.lumina_url.trim_end_matches('/'));
+    if !loopback(&url) {
+        bail!("Lumina solo se usa en 127.0.0.1");
+    }
+    let r = http()
+        .get(url)
+        .send()
+        .await
+        .map_err(|_| anyhow!("Lumina no está abierta"))?;
+    if !r.status().is_success() {
+        bail!("Lumina respondió {}", r.status());
+    }
+    let v: Value = r.json().await?;
+    let list = v
+        .as_array()
+        .or(v["meetings"].as_array())
+        .or(v["items"].as_array())
+        .cloned()
+        .unwrap_or_default();
+    let pick = |m: &Value, keys: &[&str]| {
+        keys.iter()
+            .find_map(|k| m[*k].as_str().filter(|s| !s.is_empty()))
+            .unwrap_or("")
+            .to_string()
+    };
+    Ok(list
+        .iter()
+        .take(k)
+        .map(|m| {
+            let summary = m["summary"]["overview"]
+                .as_str()
+                .map(|s| s.to_string())
+                .unwrap_or_else(|| pick(m, &["summary", "overview", "notes", "enhanced"]));
+            json!({
+                "title": pick(m, &["title", "name"]),
+                "date": pick(m, &["date", "started_at", "created_at", "start"]),
+                "kind": "meetings",
+                "text": util::clip(&summary, 1500),
+                "id": m["id"],
+            })
+        })
+        .filter(|h| !h["title"].as_str().unwrap_or("").is_empty())
         .collect())
 }
 
@@ -524,4 +742,54 @@ pub fn workstudio_register(on: bool) -> Result<()> {
     }
     std::fs::write(&p, serde_json::to_string_pretty(&doc)?)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn brain_skills_and_notes_read_only() {
+        let d = tempfile::tempdir().unwrap();
+        let v = d.path();
+        std::fs::create_dir_all(v.join("skills")).unwrap();
+        std::fs::create_dir_all(v.join("projects/x")).unwrap();
+        std::fs::write(
+            v.join("skills/resumir-reunion.md"),
+            "---\ntype: Skill\ntitle: Resumir una reunión\ndescription: Pasos para resumir\ntags: [lumina]\n---\n\n1. Leer\n2. Resumir\n",
+        )
+        .unwrap();
+        std::fs::write(
+            v.join("projects/x/otra.md"),
+            "---\ntype: Skill\ndescription: Un skill fuera de skills/\n---\n# Publicar versión\n",
+        )
+        .unwrap();
+        std::fs::write(
+            v.join("projects/x/nota.md"),
+            "---\ntype: File\ntitle: Notas de OpenBlocks\n---\nTexto\n",
+        )
+        .unwrap();
+        std::env::set_var("BRAIN_VAULT", v);
+        let skills = brain_notes("", true, 40);
+        let names: Vec<&str> = skills.iter().map(|n| n.title.as_str()).collect();
+        assert_eq!(names, vec!["Publicar versión", "Resumir una reunión"]);
+        // Accents and case don't matter.
+        assert_eq!(brain_notes("REUNION", true, 40).len(), 1);
+        let notes = brain_notes("openblocks", false, 40);
+        assert_eq!(notes.len(), 1);
+        assert_eq!(notes[0].path, "projects/x/nota.md");
+        let (n, body) = brain_note("skills/resumir-reunion.md").unwrap();
+        assert_eq!(n.kind, "Skill");
+        assert!(body.contains("2. Resumir"));
+        assert!(!body.contains("---"));
+        for bad in [
+            "../secret.md",
+            "/etc/passwd",
+            "skills/../../x.md",
+            "skills/a.txt",
+        ] {
+            assert!(brain_note(bad).is_err(), "{bad}");
+        }
+        std::env::remove_var("BRAIN_VAULT");
+    }
 }

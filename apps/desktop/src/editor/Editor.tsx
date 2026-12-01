@@ -82,6 +82,8 @@ import { Column, Columns, MAX_COLUMNS, dropBeside, insertColumns } from "./colum
 import { slashItems } from "./slash";
 import { matchCombo, showCombo } from "../lib/keys";
 import { ModelPicker } from "../components/AiPanel";
+import { Brand } from "../components/Brand";
+import { FamilyPicker, type FamilySource } from "../components/FamilyPicker";
 
 const lowlight = createLowlight({ bash, c, cpp, csharp, css, diff, go, java, javascript, json, kotlin, markdown, php, python, ruby, rust, sql, swift, typescript, xml, yaml });
 lowlight.registerAlias({ bash: ["sh", "shell", "zsh"], javascript: ["js", "jsx"], typescript: ["ts", "tsx"], xml: ["html"], python: ["py"], rust: ["rs"], yaml: ["yml"] });
@@ -140,6 +142,7 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor({ page, on
   onChangeRef.current = onChange;
   const [aiBox, setAiBox] = useState<null | { action: string; label: string; text: string; done: boolean; error?: string; from: number; to: number }>(null);
   const [tplMenu, setTplMenu] = useState<null | { items: { path: string; title: string }[] }>(null);
+  const [famPick, setFamPick] = useState<null | FamilySource>(null);
   const [ask, setAsk] = useState<null | AskState>(null);
   const [find, setFind] = useState<null | { replace: boolean; seed: string; n: number }>(null);
   const openAskRef = useRef<() => void>(() => {});
@@ -251,6 +254,7 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor({ page, on
             }
             setTplMenu({ items });
           },
+          family: (_e, source) => setFamPick(source),
         }),
       }),
       WikiSuggest.configure({
@@ -591,6 +595,16 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor({ page, on
           )}
         </div>
       )}
+      {famPick && (
+        <FamilyPicker
+          source={famPick}
+          onClose={() => {
+            setFamPick(null);
+            editor.commands.focus();
+          }}
+          onInsert={(md) => editor.chain().focus().insertContent(mdToHtml(md)).run()}
+        />
+      )}
       {tplMenu && (
         <div className="overlay" onMouseDown={() => setTplMenu(null)}>
           <div className="dialog small" onMouseDown={(e) => e.stopPropagation()}>
@@ -881,7 +895,7 @@ function SuggestPopup() {
               onClick={() => p.select?.(it)}
             >
               <span className="suggest-icon">
-                <I size={16} weight={it.icon === "ai" ? "fill" : "regular"} />
+                {it.icon?.startsWith("brand:") ? <Brand name={it.icon.slice(6)} size={16} /> : <I size={16} weight={it.icon === "ai" ? "fill" : "regular"} />}
               </span>
               <span className="suggest-title">{it.title}</span>
               {it.hint && <span className="suggest-hint" title={it.hint}>{it.hint}</span>}

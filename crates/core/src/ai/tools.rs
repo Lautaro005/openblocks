@@ -150,6 +150,18 @@ pub fn definitions(ctx_edit: bool, pills: &[String], attachments: bool) -> Vec<V
     if pills.iter().any(|p| p == "brain") {
         v.push(tool("brain_search", "Searches brain, the user's long-term memory (profile, memories, project notes, saved sources).",
                     json!({"query": {"type": "string"}}), &["query"]));
+        v.push(tool(
+            "brain_skills",
+            "Lists the user's skills in brain (step-by-step instructions for tasks they do often), optionally filtered by words. Use it before a task a skill could cover.",
+            json!({"query": {"type": "string", "description": "Words to filter by; empty lists them all."}}),
+            &[],
+        ));
+        v.push(tool(
+            "brain_read",
+            "Reads one note or skill from brain's vault by its path (as brain_skills or brain_search give it). Follow a skill's steps when it applies.",
+            json!({"path": {"type": "string"}}),
+            &["path"],
+        ));
     }
     if pills.iter().any(|p| p == "lumina") {
         v.push(tool(
@@ -620,6 +632,33 @@ pub async fn exec(ctx: &Ctx, name: &str, args: &Value) -> Result<Output> {
             } else {
                 rows.join("\n\n")
             }))
+        }
+        "brain_skills" => {
+            let q = s(args, "query").to_string();
+            let r = tokio::task::spawn_blocking(move || crate::family::brain_notes(&q, true, 40))
+                .await
+                .unwrap_or_default();
+            let rows: Vec<String> = r
+                .iter()
+                .map(|n| format!("- {} ({}): {}", n.title, n.path, n.description))
+                .collect();
+            Ok(out(if rows.is_empty() {
+                "No skills in brain.".into()
+            } else {
+                rows.join("\n")
+            }))
+        }
+        "brain_read" => {
+            let p = s(args, "path").trim_start_matches("vault/").to_string();
+            let (n, body) = tokio::task::spawn_blocking(move || crate::family::brain_note(&p))
+                .await
+                .map_err(|e| anyhow::anyhow!("{e}"))??;
+            Ok(out(format!(
+                "# {}\n{}\n\n{}",
+                n.title,
+                n.description,
+                crate::util::clip(&body, 14_000)
+            )))
         }
         "lumina_search" => {
             let r = crate::family::lumina_search(&ctx.settings, s(args, "query"), 6).await?;

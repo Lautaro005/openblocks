@@ -2,6 +2,47 @@
 
 All notable changes to OpenBlocks. Dates are YYYY-MM-DD.
 
+## [0.1.5] — 2026-11-30
+
+### New
+- **`/` → Lumina, brain and skills.** Three new entries in the `/` menu, under *Family*, open one picker with a tab per
+  app (`Tab` switches), a search box, the results and a preview:
+  - **From Lumina** (`/lumina`): your latest meetings before you type, then a search of your meetings, transcripts,
+    notes and files. *Insert* adds the passage as a callout that says where it came from (meeting and date), *Insert
+    folded* the same folded, and *Work in with AI* hands it to the chat to fit it into the page in its own words.
+  - **From brain** (`/brain`): any note of your memory by title, description, tags or path, plus what brain's search
+    finds when brain is open, inserted the same way.
+  - **brain skill** (`/skill`): your skills in brain. **Use with AI** (`Enter`) opens the chat ready to follow that
+    skill on this page, with the brain pill on so the agent reads it; **Insert in the page** (`⌘Enter`) keeps the skill
+    in the page as a folded block, at hand for next time.
+- **The agents use your brain skills.** With the brain pill on, the chat (and `openblocks mcp --with brain`) has two
+  new read-only tools: `brain_skills` lists your skills and `brain_read` opens a note or skill. When you name a skill,
+  or one fits the task, the agent reads it and follows its steps.
+- **llama.cpp and the Llama app.** The models of the Llama app (from the llama.cpp team) or of any `llama-server`
+  show up in the model picker as *llama.cpp* as soon as it is open: OpenBlocks looks at the address in Settings → AI,
+  else at `127.0.0.1:9931` (the Llama app) and `127.0.0.1:8080` (`llama-server`, also in router mode), and skips
+  embedding and reranking models. An optional key for servers started with `--api-key` stays on your computer.
+  - **Even with the app closed**, the GGUF files it downloaded are offered: llama.cpp's cache, the Llama app's folder,
+    the Hugging Face cache and a folder you choose (Settings → AI → *GGUF models folder*). They run with OpenBlocks' own
+    llama.cpp (the one in *Local models*, Lumina's, or one on your PATH), with their vision file when there is one,
+    and stop after 10 minutes without use. Nothing is copied.
+  - Settings → AI shows what was found: the server it is connected to, how many models, and the list of files.
+
+### Fixed
+- **The app did not open again after updating from inside** (Settings → About → Update). The installer ran as a child
+  of the app it was replacing and closed it in the middle; if anything failed after that (a busy file, macOS refusing
+  to replace the app), it stopped there and the app just disappeared. Now the installer runs on its own: it downloads
+  first, then closes the app, waits until it has really exited (so the new one doesn't find the old one still holding
+  the window), puts the new app beside the old one before swapping them, and opens it again. If something fails it
+  opens the old version, and the app tells you how the update went when it comes back. Same on Windows. This fix is
+  in the installer, so it already works when updating from 0.1.4.
+
+### Releases
+- **Tags and releases are automatic.** Bumping the version on `main` (with its changelog entry) is enough: the Release
+  workflow pushes the `vX.Y.Z` tag, builds macOS, Linux and Windows into a draft release with the changelog as its
+  notes, and publishes it only when every installer is up, so the installers and the in-app update never see a release
+  without its downloads.
+
 ## [0.1.4] — 2026-11-13
 
 ### New

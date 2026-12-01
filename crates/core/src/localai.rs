@@ -190,6 +190,12 @@ fn llama_bin() -> Option<PathBuf> {
     find_file(&dir, &|n| n == name)
 }
 
+/// A `llama-server` to run model files with: OpenBlocks' or Lumina's, else one on the PATH (from
+/// Homebrew, winget or a llama.cpp build).
+pub fn any_llama_bin() -> Option<PathBuf> {
+    llama_bin().or_else(|| util::which("llama-server"))
+}
+
 /// The Gemma 4 to use: the one Lumina is set to, else any installed (smallest first).
 fn gemma_key() -> Option<&'static str> {
     let lumina_choice = std::fs::read_to_string(lumina_data().join("settings.json"))
@@ -537,6 +543,10 @@ async fn ensure(role: &'static str) -> Result<u16> {
             .or_else(|| gemma_paths(false))
             .ok_or_else(|| anyhow!("Gemma 4 no está instalado (Ajustes → IA → Modelos locales)"))?,
     };
+    ensure_with(role, paths).await
+}
+
+async fn ensure_with(role: &'static str, paths: Paths) -> Result<u16> {
     let mut p = procs().lock().await;
     if let Some(x) = p.get_mut(role) {
         if x.model == paths.model && matches!(x.child.try_wait(), Ok(None)) {
@@ -643,6 +653,26 @@ async fn touch(role: &'static str) {
 /// Base URL of the OpenAI-compatible API of the local Gemma 4 (started if needed).
 pub async fn chat_base() -> Result<String> {
     let port = ensure("chat").await?;
+    Ok(format!("http://127.0.0.1:{port}/v1"))
+}
+
+/// Base URL of the OpenAI-compatible API for a GGUF file found on disk (the Llama app's models,
+/// llama.cpp's cache…), run with our own `llama-server`. One file at a time; idle ones stop.
+pub async fn gguf_base(m: &crate::llamacpp::ModelFile) -> Result<String> {
+    let bin = any_llama_bin().ok_or_else(|| {
+        anyhow!(
+            "para usar este modelo hace falta llama.cpp: bajalo en Ajustes → IA → Modelos locales"
+        )
+    })?;
+    let port = ensure_with(
+        "gguf",
+        Paths {
+            bin,
+            model: m.path.clone(),
+            mmproj: m.mmproj.clone(),
+        },
+    )
+    .await?;
     Ok(format!("http://127.0.0.1:{port}/v1"))
 }
 

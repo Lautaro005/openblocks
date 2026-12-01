@@ -35,7 +35,8 @@ reproduce and the impact you expect. Remove API keys, page contents and personal
   `Content-Security-Policy: sandbox` and HTML is served as plain text, so a note or attachment cannot run scripts in the
   app (HTML artifacts, below, run only in an isolated frame). Rendered Markdown escapes raw HTML, and links open in your system browser, never inside the app window.
 - **Agents can be undone.** AI agents can only use the tools OpenBlocks gives them (search, read, list, backlinks,
-  create, edit, set property, and — only when you turn them on — web search/fetch, brain and Lumina search). Every edit
+  create, edit, set property, and — only when you turn them on — web search/fetch, brain search, brain skills and notes
+  (`brain_skills`, `brain_read`, read-only) and Lumina search). Every edit
   keeps a history copy first and shows an Undo card. You can make agents read-only in Settings → AI. Content an agent
   reads (a web page, a document) can try to steer it (prompt injection); keep edits reviewable and read-only mode on if
   you work with untrusted material.
@@ -46,6 +47,11 @@ reproduce and the impact you expect. Remove API keys, page contents and personal
 - **Family apps.** brain, Lumina and OpenCue are reached on `127.0.0.1` or through their own command and MCP server.
   OpenBlocks reads OpenCue's agent list read-only and writes only its own entry in `~/.workstudio/apps.json` (keeping a
   `.bak-openblocks` copy) when you ask it to.
+- **brain and Lumina in the `/` menu (0.1.5).** *From Lumina* asks Lumina's API on `127.0.0.1` only (search and recent
+  meetings). *From brain* and *brain skill* read brain's vault (`~/.brain/vault`, or `BRAIN_VAULT`) **read-only**:
+  only `.md` files, resolved and checked to stay inside that folder (no `..`, absolute paths or links out of it).
+  What is inserted is plain Markdown in your page; previews escape raw HTML. *Use with AI* only prefills the chat and
+  turns on the brain pill: nothing runs until you send it, and the agent can read brain's notes but not change them.
 - **Remote access by URL** (`crates/core/src/remote.rs`): off by default. When on, a second listener on `127.0.0.1:47890`
   serves only MCP, and `cloudflared` publishes it. Every request needs the secret token, in the path (`/<token>/mcp`)
   or as `Authorization: Bearer <token>` on `/mcp`, compared in constant time; without it the answer is `404`. The app's
@@ -58,13 +64,25 @@ reproduce and the impact you expect. Remove API keys, page contents and personal
   OpenBlocks uses Lumina's `llama-server` and models when they are installed; otherwise it downloads llama.cpp from
   its official GitHub release and the models from Hugging Face (`ggml-org`) to `~/.openblocks/models`. Scanned PDFs
   are opened in a child process so a broken file cannot crash the app.
+- **llama.cpp and the Llama app (0.1.5).** OpenBlocks asks `/v1/models` at the address in Settings → AI, else at
+  `127.0.0.1:9931` (the Llama app) and `127.0.0.1:8080` (`llama-server`). The optional llama.cpp key is stored like the
+  other keys (`0600`, masked in the UI) and is sent only to an address on this computer (`127.0.0.1`, `localhost`,
+  `[::1]`). GGUF files found in llama.cpp's and the Llama app's folders, the Hugging Face cache and the folder you pick
+  are run with `llama-server` on `127.0.0.1` and a random port; a chat can only load a file from that list (a model id
+  that names any other path is refused). Nothing is copied or downloaded.
 - **Importing from Notion** (`crates/core/src/import/`). The integration token is held in memory for one import, sent
   only to `api.notion.com` and never saved or logged. Files Notion hosts are downloaded from the signed links its API
   returns. A `.zip` export is unpacked into a temporary folder with every entry checked to stay inside it (no `..` or
   absolute paths), then deleted; nothing is written outside the new destination folder of the vault, and imported
   Markdown is treated like any other page (raw HTML is escaped when rendered).
 - **Updates and installers.** `openblocks update` and the in-app update button run the official installer from this
-  repository, which downloads the latest GitHub Release. The macOS app is signed with the project's own certificate
+  repository, which downloads the latest GitHub Release. The in-app update (0.1.5) runs it as a detached process (its
+  own process group; outside the app's job on Windows) that downloads first, then closes this OpenBlocks process (by
+  the PID the app passes), waits until it has exited, swaps the app (copied beside the old one first, so a refused
+  replacement leaves the old app whole) and opens it again — the old one if anything failed. It writes only
+  `~/.openblocks/update.log` and `~/.openblocks/update-result.json` (read once by the app, then deleted). Releases are
+  tagged and published by the Release workflow with the repository's own token; a release stays a draft until every
+  installer is uploaded, so `latest` never points to one without its downloads. The macOS app is signed with the project's own certificate
   (a stable identity so macOS keeps permissions across updates) but not notarized by Apple; Windows installers are
   not code-signed yet.
 - **Find and replace** runs entirely in the page: matches and replacements go through the editor (undoable, saved like

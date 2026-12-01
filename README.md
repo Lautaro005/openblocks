@@ -57,7 +57,7 @@ anyway".
 | | |
 |---|---|
 | **Your folder, your files** | A vault is any folder. Pages are `.md` files with Obsidian's syntax: `[[links]]`, `![[embeds]]`, `#tags`, YAML properties, `> [!note]` callouts. Open an existing Obsidian vault as is; edits from other apps show up at once. |
-| **Block editor** | `/` menu, headings, tasks, tables, highlighted code, callouts, toggles, drag handles, Markdown shortcuts, paste Markdown as blocks, page properties, daily notes and templates. `/page` makes a linked subpage. Columns like Notion's (up to 4, drag a block beside another), toggle headings, `⌘F` find and replace (case, whole word, regex), and a desktop-style rectangle to select many blocks at once. No separate edit mode: the document is the view. |
+| **Block editor** | `/` menu, headings, tasks, tables, highlighted code, callouts, toggles, drag handles, Markdown shortcuts, paste Markdown as blocks, page properties, daily notes and templates. `/page` makes a linked subpage; `/lumina`, `/brain` and `/skill` bring in your meetings, your memory and your skills. Columns like Notion's (up to 4, drag a block beside another), toggle headings, `⌘F` find and replace (case, whole word, regex), and a desktop-style rectangle to select many blocks at once. No separate edit mode: the document is the view. |
 | **HTML artifacts** | `.html` pages that run inside the app, like Claude's artifacts: a View/Code toggle, spreadsheets linked as live data (`openblocks.table()`), embedded in pages with `![[file.html]]`, and made by the AI on request. Sandboxed: no access to your vault or the network. |
 | **Files** | Drop any file on a page. PDF, Word, Excel, CSV, PowerPoint, images, audio and video preview on the side (drag its edge to resize) or in a floating window — read locally, no internet. PDFs open in a built-in viewer with zoom and selectable text, and `.xlsx`/`.csv` in a spreadsheet editor with formulas. |
 | **Import from Notion** | Settings → Import brings a whole Notion workspace — pages, subpages, databases with typed properties, images and files — with an integration token or Notion's own `.zip` export. Links become `[[wikilinks]]`. |
@@ -66,7 +66,8 @@ anyway".
 | **Links and graph** | Backlinks, unlinked mentions, a force-directed graph, tag pages. Renaming or moving a page rewrites every link to it. |
 | **History and trash** | A version every ten minutes of editing and before every AI change, restorable in a click. Deleted items go to a trash inside the vault. |
 | **AI with agents** | A chat whose agents search, read, create, edit, move, rename and delete pages and folders — each change with an Undo card. Attach files (PDF, Word, Excel, images…). `⌘.` writes with AI on the current line. Context from the open page and `@` mentions; Web, brain and Lumina search. |
-| **Your models** | Ollama and LM Studio (local), Claude Code and Codex (your login), Anthropic, OpenAI-compatible APIs and OpenRouter (your key), your OpenCue agents, and Gemma 4 running on your computer. No accounts, no servers of ours. |
+| **Your models** | Ollama, LM Studio and llama.cpp (local), Claude Code and Codex (your login), Anthropic, OpenAI-compatible APIs and OpenRouter (your key), your OpenCue agents, and Gemma 4 running on your computer. No accounts, no servers of ours. |
+| **llama.cpp** | The models of the **Llama** app (from the llama.cpp team) or any `llama-server` show up in the model picker as soon as it is open (`127.0.0.1:9931`, then `:8080`, or your address). Even closed, the GGUF files it downloaded — llama.cpp's cache, the Hugging Face cache or a folder you pick — are offered and run with OpenBlocks' own llama.cpp, with their vision file when there is one. |
 | **Local vision** | Gemma 4 reads the text of images and scanned PDFs; EmbeddingGemma 2 finds images in the vault by what they show. Both run with llama.cpp — from Lumina when it is installed, so nothing is downloaded twice. |
 | **MCP** | `openblocks mcp` gives Claude Code, Codex, Cursor and AI WorkStudio the same tools, for one vault or all of them — and, through a Cloudflare tunnel with a secret token, to agents in the cloud. |
 | **Appearance** | Settings → Appearance: light or dark, four palettes (warm, neutral, sepia, high contrast), any accent color, fonts for text, headings and interface (or any font you have installed), text size, line spacing, page width and the size of the whole interface (`⌘+`/`⌘−`). |
@@ -80,10 +81,14 @@ local port, command and MCP server — never by copying their data:
 - **[AI WorkStudio](https://github.com/Lautaro005/workstudio)** — Settings → Family → *Add to WorkStudio* registers
   OpenBlocks in `~/.workstudio/apps.json`: it appears on WorkStudio's home, opens inside it, and its tools join the
   single MCP server as `openblocks__*`.
-- **[brain](https://github.com/Lautaro005/brain)** — the chat's *brain* pill searches your long-term memory; *Save to
-  brain* writes a page into brain's vault with its own `write_file` tool.
-- **[Lumina](https://github.com/Lautaro005/lumina)** — the *Lumina* pill searches your meetings, transcripts and notes,
-  and OpenBlocks runs its local models with Lumina's llama.cpp and Gemma 4 instead of downloading them again.
+- **[brain](https://github.com/Lautaro005/brain)** — the chat's *brain* pill searches your long-term memory and lets the
+  agents list and follow your **skills**; *Save to brain* writes a page into brain's vault with its own `write_file`
+  tool. In a page, `/brain` brings in any note of your memory and `/skill` a skill: **Use with AI** runs it on the page,
+  **Insert** keeps it in the page as a folded block.
+- **[Lumina](https://github.com/Lautaro005/lumina)** — the *Lumina* pill searches your meetings, transcripts and notes;
+  `/lumina` in a page searches them (or lists your latest meetings) and inserts the passage with where it came from, or
+  hands it to the AI to work it into the page. OpenBlocks also runs its local models with Lumina's llama.cpp and Gemma 4
+  instead of downloading them again.
 - **[OpenCue](https://github.com/Lautaro005/opencue)** — your agents show up in the model picker and work inside
   OpenBlocks with their own model, instructions and memory, using the vault tools.
 
@@ -100,7 +105,7 @@ codex mcp add openblocks -- openblocks mcp
 
 Tools: `search_pages`, `read_page`, `list_pages`, `backlinks`, `find_images` (with EmbeddingGemma 2), `create_page`,
 `edit_page`, `set_property`, `create_folder`, `move`, `delete`, and with `--with web,brain,lumina` also `web_search`,
-`web_fetch`, `brain_search`, `lumina_search`.
+`web_fetch`, `brain_search`, `brain_skills`, `brain_read`, `lumina_search`.
 
 Which vaults: with no option, what Settings → Family → MCP says (the open vault, or all of them); `--all` offers every
 vault (tools take a `vault` argument and there is a `list_vaults` tool); `--vault <dir>` offers one. `--read-only`
@@ -124,7 +129,7 @@ apps/desktop/         React + TipTap UI (src/) and the Tauri 2 shell (src-tauri/
 site/                 website (GitHub Pages): landing, docs, privacy, changelog, llms.txt
 install.sh            installer for macOS and Linux
 install.ps1           installer for Windows
-.github/workflows/    CI (fmt, clippy, tests, UI build on 3 systems), Release (tauri-action), Pages
+.github/workflows/    CI (fmt, clippy, tests, UI build on 3 systems), Release (tags, builds and publishes), Pages
 ```
 
 The desktop window loads the UI from the core's own server on `127.0.0.1:47880`, so the same app works in a browser
@@ -142,11 +147,19 @@ cargo test -p openblocks-core                     # tests
 
 `OPENBLOCKS_HOME` moves the settings folder (handy for testing without touching your real settings).
 
+### Release
+
+Bump the version in `Cargo.toml`, `apps/desktop/src-tauri/tauri.conf.json` and `apps/desktop/package.json` (then
+`npm install --package-lock-only` and `cargo build` so both lock files follow), add its `CHANGELOG.md` entry and merge
+to `main`. The Release workflow pushes the `vX.Y.Z` tag itself, builds macOS, Linux and Windows into a draft release
+whose notes are that changelog entry, and publishes it when every installer is uploaded. Pushing a tag by hand or
+running the workflow from the Actions tab also works; a version that is already out is skipped.
+
 ## Privacy
 
 No accounts, no telemetry, no servers of its own. Your notes, history, trash and chats stay in your vault; settings and
 API keys stay in `~/.openblocks/settings.json` (mode 600). The app goes online only for what you ask: a cloud AI model,
-the Web pill, or the update check. Details in the [privacy policy](https://lautaro005.github.io/openblocks/privacy.html).
+the Web pill, or the update check. llama.cpp, Ollama, LM Studio and Gemma 4 run on your computer. Details in the [privacy policy](https://lautaro005.github.io/openblocks/privacy.html).
 
 ## Security
 

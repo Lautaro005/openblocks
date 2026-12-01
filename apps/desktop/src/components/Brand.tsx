@@ -3,6 +3,7 @@ import { Robot, Sparkle } from "@phosphor-icons/react";
 const SRC: Record<string, { src: string; mono?: boolean }> = {
   Ollama: { src: "/brands/ollama.png", mono: true },
   "LM Studio": { src: "/brands/lmstudio.png", mono: true },
+  "llama.cpp": { src: "/brands/llamacpp.svg", mono: true },
   "Claude Code": { src: "/brands/anthropic.png", mono: true },
   "Anthropic API": { src: "/brands/anthropic.png", mono: true },
   Codex: { src: "/brands/openai.png", mono: true },

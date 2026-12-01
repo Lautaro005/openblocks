@@ -1,6 +1,8 @@
 // Talking to the local OpenBlocks server. Every request that changes something carries the
 // X-OpenBlocks header (the server refuses it otherwise).
 
+export type BrainNote = { path: string; title: string; description: string; kind: string; tags: string[] };
+
 export type TreeNode = {
   name: string;
   path: string;
@@ -173,15 +175,23 @@ export const api = {
   remoteInstall: () => req("POST", "/api/remote/install"),
   remoteReconnect: () => req<any>("POST", "/api/remote/reconnect"),
   local: () => req<any>("GET", "/api/local"),
+  llamacpp: () =>
+    req<{ server: string | null; served: string[]; files: { name: string; path: string; size: number; vision: boolean }[]; dirs: string[]; engine: boolean }>("GET", "/api/llamacpp"),
   localDownload: (id: string) => req("POST", "/api/local/download", { id }),
   attach: (file: File) =>
     req<{ id: string; name: string; size: number; readable: boolean }>("POST", "/api/ai/attach" + q({ name: file.name }), undefined, file),
   family: () => req<any>("GET", "/api/family"),
   familyOpen: (id: string) => req("POST", "/api/family/open", { id }),
+  familySearch: (name: "brain" | "lumina", q: string) => req<any[]>("GET", `/api/family/search?name=${name}&q=${encodeURIComponent(q)}`),
+  luminaRecent: () => req<any[]>("GET", "/api/family/lumina/recent"),
+  brainNotes: (q: string, skills: boolean, limit = 40) =>
+    req<{ notes: BrainNote[]; vault: boolean }>("GET", `/api/family/brain/notes?name=${skills ? "skills" : "notes"}&q=${encodeURIComponent(q)}&limit=${limit}`),
+  brainNote: (path: string) => req<{ note: BrainNote; body: string }>("GET", `/api/family/brain/note?path=${encodeURIComponent(path)}`),
   saveToBrain: (path: string) => req<{ path: string }>("POST", "/api/family/brain/save", { path }),
   workstudio: (on: boolean) => req("POST", "/api/family/workstudio", { on }),
   updateCheck: () => req<{ current: string; latest: string | null; update: boolean }>("GET", "/api/update"),
   updateRun: () => req("POST", "/api/update", {}),
+  updateResult: () => req<{ result: { ok: boolean; version?: string; message?: string } | null; version: string }>("GET", "/api/update/result"),
 };
 
 export const fileUrl = (path: string, download = false) =>
