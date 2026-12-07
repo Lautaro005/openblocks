@@ -30,6 +30,11 @@ reproduce and the impact you expect. Remove API keys, page contents and personal
   is not `127.0.0.1`, `localhost` or `[::1]` on that port (DNS rebinding), and every request that changes something
   must carry the `X-OpenBlocks: 1` header, which a web page cannot send cross-origin without a CORS preflight the
   server never approves.
+- **The app's page is locked down (0.1.6).** The UI is served with a `Content-Security-Policy`: scripts only from the
+  app itself (no inline or injected script), `object-src 'none'`, `base-uri 'none'`, `form-action 'none'`, network
+  requests only to the local server (and the desktop shell's own `ipc:` channel), and `frame-ancestors` limited to
+  pages on this computer, so no web site can frame the app (clickjacking). Images and media may load from the web
+  because pages embed them.
 - **Paths stay inside the vault.** Every path from the UI, the API or an agent is resolved against the vault root;
   absolute paths, `..` and the `.openblocks` folder are refused. Files from the vault are served with
   `Content-Security-Policy: sandbox` and HTML is served as plain text, so a note or attachment cannot run scripts in the
@@ -66,8 +71,8 @@ reproduce and the impact you expect. Remove API keys, page contents and personal
   are opened in a child process so a broken file cannot crash the app.
 - **llama.cpp and the Llama app (0.1.5).** OpenBlocks asks `/v1/models` at the address in Settings → AI, else at
   `127.0.0.1:9931` (the Llama app) and `127.0.0.1:8080` (`llama-server`). The optional llama.cpp key is stored like the
-  other keys (`0600`, masked in the UI) and is sent only to an address on this computer (`127.0.0.1`, `localhost`,
-  `[::1]`). GGUF files found in llama.cpp's and the Llama app's folders, the Hugging Face cache and the folder you pick
+  other keys (`0600`, masked in the UI) and is sent only to an address on this computer (`127.0.0.0/8`, `localhost`,
+  `[::1]`), checked on the parsed URL since 0.1.6 (an address with user info or a longer host name is refused). GGUF files found in llama.cpp's and the Llama app's folders, the Hugging Face cache and the folder you pick
   are run with `llama-server` on `127.0.0.1` and a random port; a chat can only load a file from that list (a model id
   that names any other path is refused). Nothing is copied or downloaded.
 - **Importing from Notion** (`crates/core/src/import/`). The integration token is held in memory for one import, sent
@@ -82,7 +87,9 @@ reproduce and the impact you expect. Remove API keys, page contents and personal
   replacement leaves the old app whole) and opens it again — the old one if anything failed. It writes only
   `~/.openblocks/update.log` and `~/.openblocks/update-result.json` (read once by the app, then deleted). Releases are
   tagged and published by the Release workflow with the repository's own token; a release stays a draft until every
-  installer is uploaded, so `latest` never points to one without its downloads. The macOS app is signed with the project's own certificate
+  installer is uploaded, so `latest` never points to one without its downloads. Since 0.1.6 each release carries a
+  `SHA256SUMS.txt` and both installers (so also the in-app update) check the download against it before closing or
+  replacing the app; a mismatch, or a missing entry, stops the install. The macOS app is signed with the project's own certificate
   (a stable identity so macOS keeps permissions across updates) but not notarized by Apple; Windows installers are
   not code-signed yet.
 - **Find and replace** runs entirely in the page: matches and replacements go through the editor (undoable, saved like
@@ -106,11 +113,39 @@ reproduce and the impact you expect. Remove API keys, page contents and personal
 - **Symbolic links.** A symlink inside your vault is followed like any file. Do not put links to folders you would not
   want an agent to read inside a vault.
 
+## Controls (SOC 2 / ISO 27001 alignment)
+
+OpenBlocks is a local, single-user desktop app with no accounts or servers of its own, so most of SOC 2 and
+ISO/IEC 27001 (organisation, people, physical, cloud) does not apply to the code. What the code does, mapped to the
+criteria it supports. This is an alignment, **not** a certification or an audit report.
+
+| Control | Where | SOC 2 | ISO 27001:2022 |
+|---|---|---|---|
+| Loopback-only server, `Host` check, `X-OpenBlocks` header on writes | `crates/core/src/http.rs` (`guard`) | CC6.1, CC6.6 | A.8.20, A.8.26 |
+| CSP on the UI, `frame-ancestors` limited to this computer | `http.rs` (`UI_CSP`) | CC6.6 | A.8.26, A.8.28 |
+| Paths confined to the vault; vault files served sandboxed | `crates/core/src/vault.rs`, `http.rs` (`file`) | CC6.1 | A.8.3, A.8.28 |
+| HTML artifacts isolated (sandbox + CSP, no network) | `crates/core/src/artifact.rs` | CC6.8 | A.8.26 |
+| Keys in `0600` files, never sent to the UI; sent only to their provider / loopback (parsed URL) | `settings.rs`, `util::is_loopback_url` | CC6.1, CC6.7 | A.5.17, A.8.24 |
+| Remote MCP: secret token compared in constant time, read-only mode, app API never published | `crates/core/src/remote.rs` | CC6.1, CC6.6 | A.8.5, A.8.20 |
+| Agent edits keep a history copy and an Undo card; read-only mode | `crates/core/src/ai/tools.rs` | PI1, CC7.5 | A.8.13, A.8.15 |
+| Downloads verified by SHA256 (cloudflared, release installers) | `remote.rs`, `install.sh`, `install.ps1`, `release.yml` | CC6.8, CC7.1 | A.8.7, A.8.24 |
+| Change management: every change through a PR with CI (fmt, clippy, tests, UI build, installers) | `.github/workflows/ci.yml` | CC8.1 | A.8.25, A.8.32 |
+| Dependency and secret scanning: `cargo audit`, `npm audit`, gitleaks, Dependabot | `ci.yml`, `.github/dependabot.yml` | CC7.1 | A.8.8, A.8.28 |
+| Actions pinned to commit SHAs, least-privilege `permissions:` per workflow | `.github/workflows/*` | CC8.1 | A.8.30, A.8.32 |
+| Releases built in CI only, tagged and published by the workflow | `.github/workflows/release.yml` | CC8.1 | A.8.32 |
+| Vulnerability disclosure with response times | this file | CC7.3, CC7.4 | A.5.24–A.5.26, A.8.8 |
+
+Not verifiable from the code (for the maintainers): branch protection on `main` with required checks, MFA on the
+GitHub account, GitHub secret scanning with push protection, rotation of the macOS signing certificate, and code
+signing for the Windows installers (still pending). The patch targets are: critical advisories within 7 days, high
+within 30.
+
 ## Scope
 
 In scope: a web page, file or note reaching the local API or running code in the app; path traversal out of the vault;
 API keys leaking to the UI, logs or a provider they do not belong to; an agent editing without leaving a history copy;
-the installers running anything other than the official release; a Notion import writing outside its destination
+the installers running anything other than the official release (or a download that does not match its
+`SHA256SUMS.txt`); a web site framing the app or running script in its page; a Notion import writing outside its destination
 folder, or the Notion token being stored, logged or sent anywhere but Notion; an HTML artifact reaching the local API,
 the network beyond the allowed CDNs, the vault's files or the app's window.
 
