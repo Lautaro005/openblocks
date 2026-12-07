@@ -24,6 +24,11 @@ Hardening review aligned with SOC 2 and ISO 27001 (see SECURITY.md → *Controls
 - **Every release download is checked.** The Release workflow publishes `SHA256SUMS.txt` with each release, and
   `install.sh`, `install.ps1` and the in-app update verify the installer against it before replacing anything; a
   mismatch stops the update with the old app untouched. (Releases before 0.1.6 have no file and install with a notice.)
+- **Vulnerable dependencies updated.** The new dependency audit found known issues in the libraries that read
+  `.zip`, `.docx`/`.pptx`, spreadsheets and SQLite: crafted files could crash or exhaust memory, and the bundled SQLite
+  had a CVE. Updated `zip` 2 → 9, `calamine` 0.30 → 0.40, `quick-xml` 0.37 → 0.42 and `rusqlite` 0.37 → 0.43 (its
+  SQLite with them), plus the patch releases of `serde_json`, `url`, `cookie` and others. `cargo audit` is clean; what
+  it still lists are unmaintained crates that come with the desktop toolkit, with no fix available.
 - **CI supply chain.** Every GitHub Action is pinned to a commit SHA, Dependabot opens weekly update PRs (Cargo, npm,
   Actions), and CI runs `cargo audit`, `npm audit` (what ships) and a gitleaks secret scan of the whole history on
   every push and PR.
