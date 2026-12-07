@@ -21,12 +21,13 @@ fn http() -> reqwest::Client {
 }
 
 fn loopback(url: &str) -> bool {
-    url.starts_with("http://127.0.0.1:")
-        || url.starts_with("http://localhost:")
-        || url.starts_with("http://[::1]:")
+    util::is_loopback_url(url)
 }
 
 async fn alive(url: &str) -> Option<Value> {
+    if !loopback(url) {
+        return None;
+    }
     let r = reqwest::Client::builder()
         .timeout(Duration::from_millis(1200))
         .no_proxy()
@@ -274,11 +275,31 @@ pub fn process_running(name: &str) -> bool {
 }
 
 /// Opens one of the family apps.
-pub fn open_app(id: &str, s: &Settings) -> Result<()> {
+/// Opens a family app, like the app launcher of an office suite: the web apps (brain, Lumina) in
+/// the browser when they answer, else through their own command, which starts them and opens the
+/// browser itself; the desktop apps (OpenCue, WorkStudio) as apps.
+pub async fn open_app(id: &str, s: &Settings) -> Result<()> {
+    let web = |url: &str| format!("{}/", url.trim_end_matches('/'));
     match id {
-        "brain" => crate::sys::open_url(&format!("{}/", s.family.brain_url.trim_end_matches('/')))?,
-        "lumina" => {
-            crate::sys::open_url(&format!("{}/", s.family.lumina_url.trim_end_matches('/')))?
+        "brain" | "lumina" => {
+            let (url, probe, cli) = if id == "brain" {
+                (web(&s.family.brain_url), "api/version", "brain")
+            } else {
+                (web(&s.family.lumina_url), "api/status", "lumina")
+            };
+            if alive(&format!("{url}{probe}")).await.is_some() {
+                crate::sys::open_url(&url)?;
+            } else if let Some(bin) = util::which(cli) {
+                // `brain` / `lumina` with no arguments start the app and open it in the browser.
+                util::command(bin)
+                    .stdin(std::process::Stdio::null())
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
+                    .spawn()
+                    .map(|mut c| std::thread::spawn(move || c.wait()))?;
+            } else {
+                crate::sys::open_url(&url)?;
+            }
         }
         "opencue" => launch("OpenCue", "opencue")?,
         "workstudio" => launch("AI WorkStudio", "workstudio")?,

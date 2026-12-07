@@ -61,6 +61,28 @@ function Stop-App {
 $tmp = Join-Path $env:TEMP "openblocks-setup.exe"
 Say "Downloading OpenBlocks $($rel.tag_name)"
 Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $tmp -UseBasicParsing
+# Check it against the release's SHA256SUMS.txt (published since 0.1.6) before running it. A
+# mismatch stops here, with the app still open; an older release without the file gets a notice.
+$sums = $rel.assets | Where-Object { $_.name -eq "SHA256SUMS.txt" } | Select-Object -First 1
+if ($sums) {
+  $list = (Invoke-WebRequest -Uri $sums.browser_download_url -UseBasicParsing).Content
+  if ($list -is [byte[]]) { $list = [Text.Encoding]::UTF8.GetString($list) }
+  $want = $null
+  foreach ($line in ($list -split "`n")) {
+    $parts = $line.Trim() -split "\s+", 2
+    if ($parts.Count -eq 2 -and $parts[1].TrimStart("*") -eq $asset.name) { $want = $parts[0].ToLower(); break }
+  }
+  if (-not $want) { Remove-Item $tmp -ErrorAction SilentlyContinue; throw "SHA256SUMS.txt has no entry for $($asset.name)." }
+  $got = (Get-FileHash -Algorithm SHA256 -Path $tmp).Hash.ToLower()
+  if ($got -ne $want) {
+    Remove-Item $tmp -ErrorAction SilentlyContinue
+    Write-Result $false "the download did not match its SHA256"
+    throw "The download does not match its SHA256 ($($asset.name)): not installing it."
+  }
+  Ok "Checksum verified"
+} else {
+  Say "This release has no SHA256SUMS.txt (older than 0.1.6): skipping the checksum"
+}
 Stop-App
 try {
   $p = Start-Process $tmp -ArgumentList "/S" -Wait -PassThru

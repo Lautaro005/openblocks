@@ -45,7 +45,8 @@ The app goes to `/Applications/OpenBlocks.app` on macOS (or `~/Applications` wit
 `~/.local/opt/openblocks` with a menu entry on Linux, and to your user's programs on Windows. You also get the
 `openblocks` command: `openblocks` opens it, `openblocks update` updates it, `openblocks uninstall` removes it (your
 vaults are never touched). No build for your platform yet? Add `-s -- --build` to compile from source (needs git,
-Node and Rust).
+Node and Rust). Since 0.1.6 every release carries a `SHA256SUMS.txt` and the installers (and the in-app update) check
+the download against it before installing anything.
 
 The macOS app is signed with OpenBlocks' own certificate, so macOS remembers what you allow (like a vault on a USB
 drive) across updates. It is not notarized by Apple: the install script clears the quarantine flag, and a `.dmg`
@@ -76,7 +77,10 @@ anyway".
 ## The AI WorkStudio family
 
 OpenBlocks is part of [AI WorkStudio](https://github.com/Lautaro005/workstudio) and talks to its siblings through their
-local port, command and MCP server — never by copying their data:
+local port, command and MCP server — never by copying their data. The **apps button** (the grid beside the vault
+name, at the top of the sidebar) works like an office suite's app launcher: it shows which apps are open or installed
+and opens any of them in one click — brain and Lumina start through their own command if they were closed.
+
 
 - **[AI WorkStudio](https://github.com/Lautaro005/workstudio)** — Settings → Family → *Add to WorkStudio* registers
   OpenBlocks in `~/.workstudio/apps.json`: it appears on WorkStudio's home, opens inside it, and its tools join the

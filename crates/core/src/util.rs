@@ -18,6 +18,29 @@ pub fn now_ms() -> u128 {
         .unwrap_or(0)
 }
 
+/// Is `url` a plain `http(s)` address on this computer (`127.0.0.0/8`, `localhost` or `[::1]`)?
+///
+/// Parsed, not matched by prefix: `http://127.0.0.1:1@evil.com` (user info) and
+/// `http://127.0.0.1.evil.com` (a longer host name) both start like a loopback address but go to
+/// another host. Keys and queries meant for a local app must never leave the computer.
+pub fn is_loopback_url(url: &str) -> bool {
+    let Ok(u) = reqwest::Url::parse(url.trim()) else {
+        return false;
+    };
+    if !matches!(u.scheme(), "http" | "https") || !u.username().is_empty() || u.password().is_some()
+    {
+        return false;
+    }
+    let Some(host) = u.host_str() else {
+        return false;
+    };
+    let host = host.trim_start_matches('[').trim_end_matches(']');
+    host.eq_ignore_ascii_case("localhost")
+        || host
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|ip| ip.is_loopback())
+}
+
 /// A short unique id (time + counter), good enough for chats and runs.
 pub fn new_id() -> String {
     use std::sync::atomic::{AtomicU32, Ordering};
@@ -168,4 +191,40 @@ pub fn today() -> String {
 
 pub fn stamp() -> String {
     chrono::Local::now().format("%Y%m%dT%H%M%S").to_string()
+}
+
+#[cfg(test)]
+mod loopback_tests {
+    use super::is_loopback_url;
+
+    #[test]
+    fn only_this_computer() {
+        for ok in [
+            "http://127.0.0.1:8765",
+            "http://127.0.0.1:47770/api/search",
+            "http://127.1.2.3:80/",
+            "http://localhost:9931/v1",
+            "http://LOCALHOST:8080",
+            "http://[::1]:8080/",
+            "https://127.0.0.1:8443",
+        ] {
+            assert!(is_loopback_url(ok), "{ok} should be local");
+        }
+        for bad in [
+            "http://127.0.0.1:1@evil.com/",
+            "http://127.0.0.1.evil.com:8080",
+            "http://localhost.evil.com",
+            "http://localhost@evil.com",
+            "http://user:pw@127.0.0.1:8080",
+            "http://10.0.0.5:8080",
+            "http://192.168.1.10",
+            "http://[::ffff:8.8.8.8]",
+            "file:///etc/passwd",
+            "ftp://127.0.0.1/",
+            "127.0.0.1:8080",
+            "",
+        ] {
+            assert!(!is_loopback_url(bad), "{bad} should not be local");
+        }
+    }
 }

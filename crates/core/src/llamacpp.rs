@@ -24,9 +24,7 @@ use crate::util;
 pub const DEFAULT_URLS: [&str; 2] = ["http://127.0.0.1:9931", "http://127.0.0.1:8080"];
 
 fn is_loopback(url: &str) -> bool {
-    ["http://127.0.0.1", "http://localhost", "http://[::1]"]
-        .iter()
-        .any(|p| url.starts_with(p))
+    util::is_loopback_url(url)
 }
 
 fn candidates(s: &Settings) -> Vec<String> {

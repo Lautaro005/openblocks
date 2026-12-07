@@ -2,6 +2,41 @@
 
 All notable changes to OpenBlocks. Dates are YYYY-MM-DD.
 
+## [0.1.6] — 2026-12-07
+
+### New
+- **Apps button, like an office suite's app launcher.** The grid button beside the vault name (top of the sidebar)
+  lists the WorkStudio family — AI WorkStudio, brain, Lumina and OpenCue — with whether each one is open, installed or
+  missing, and opens it in one click. brain and Lumina open in the browser when they are running and **start through
+  their own command when they are closed** (before, *Open* in Settings showed a page that didn't load); an app that
+  isn't installed takes you to Settings → Family WorkStudio, where its install command is.
+
+### Security
+Hardening review aligned with SOC 2 and ISO 27001 (see SECURITY.md → *Controls*):
+- **The app's page has a Content-Security-Policy.** Scripts may only come from the app itself (no inline or injected
+  script), there are no plugins, forms or `<base>`, and the API is reachable only from the page. A note that got past
+  the Markdown escaping still could not run code or call the local API.
+- **No clickjacking.** Only pages on this computer (`127.0.0.1`, `localhost` — AI WorkStudio in a browser,
+  say) may show OpenBlocks in a frame; a web site can no longer frame the app and trick a click.
+- **Loopback checks parse the address.** The llama.cpp key and the brain and Lumina queries are only sent to this
+  computer, and that is now checked on the parsed URL: addresses like `http://127.0.0.1:1@other-host` or
+  `http://127.0.0.1.other-host` used to pass the old prefix check. The family status probe follows the same rule.
+- **Every release download is checked.** The Release workflow publishes `SHA256SUMS.txt` with each release, and
+  `install.sh`, `install.ps1` and the in-app update verify the installer against it before replacing anything; a
+  mismatch stops the update with the old app untouched. (Releases before 0.1.6 have no file and install with a notice.)
+- **Vulnerable dependencies updated.** The new dependency audit found known issues in the libraries that read
+  `.zip`, `.docx`/`.pptx`, spreadsheets and SQLite: crafted files could crash or exhaust memory, and the bundled SQLite
+  had a CVE. Updated `zip` 2 → 9, `calamine` 0.30 → 0.40, `quick-xml` 0.37 → 0.42 and `rusqlite` 0.37 → 0.43 (its
+  SQLite with them), plus the patch releases of `serde_json`, `url`, `cookie` and others. `cargo audit` is clean; what
+  it still lists are unmaintained crates that come with the desktop toolkit, with no fix available.
+- **CI supply chain.** Every GitHub Action is pinned to a commit SHA, Dependabot opens weekly update PRs (Cargo, npm,
+  Actions), and CI runs `cargo audit`, `npm audit` (what ships) and a gitleaks secret scan of the whole history on
+  every push and PR.
+
+### Releases
+- Tags and releases stay automatic: bumping the version on `main` with its changelog entry pushes `vX.Y.Z`, builds
+  the three systems and publishes once every installer — and now `SHA256SUMS.txt` — is up.
+
 ## [0.1.5] — 2026-11-30
 
 ### New

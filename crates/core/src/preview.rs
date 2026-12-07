@@ -157,18 +157,29 @@ fn zip_entry(path: &Path, name: &str) -> Result<String> {
     Ok(s)
 }
 
-fn local(name: &[u8]) -> &[u8] {
-    match name.iter().position(|b| *b == b':') {
+fn local(name: &str) -> &str {
+    match name.find(':') {
         Some(i) => &name[i + 1..],
         None => name,
     }
 }
 
-fn attr(e: &quick_xml::events::BytesStart, key: &[u8]) -> Option<String> {
+fn attr(e: &quick_xml::events::BytesStart, key: &str) -> Option<String> {
     e.attributes()
         .flatten()
         .find(|a| local(a.key.as_ref()) == key)
-        .map(|a| String::from_utf8_lossy(&a.value).into_owned())
+        .map(|a| a.value.into_owned())
+}
+
+/// The text of a `&name;` / `&#N;` reference (quick-xml reports them apart from the text).
+fn reference(r: &quick_xml::events::BytesRef) -> String {
+    if let Ok(Some(c)) = r.resolve_char_ref() {
+        return c.to_string();
+    }
+    let raw = format!("&{};", AsRef::<str>::as_ref(r));
+    quick_xml::escape::unescape(&raw)
+        .map(|s| s.into_owned())
+        .unwrap_or_default()
 }
 
 /// Paragraphs (with heading level, list and bold runs) and tables of a Word document.
@@ -196,7 +207,7 @@ fn docx(path: &Path) -> Result<Value> {
         let empty = matches!(ev, Ok(X::Empty(_)));
         match ev {
             Ok(X::Start(e)) | Ok(X::Empty(e)) => match local(e.name().as_ref()) {
-                b"p" => {
+                "p" => {
                     para.clear();
                     runs.clear();
                     style.clear();
@@ -204,56 +215,61 @@ fn docx(path: &Path) -> Result<Value> {
                     break_before = false;
                     break_after = false;
                 }
-                b"pageBreakBefore" if depth_tbl == 0 => {
-                    break_before = attr(&e, b"val").is_none_or(|v| v != "0" && v != "false")
+                "pageBreakBefore" if depth_tbl == 0 => {
+                    break_before = attr(&e, "val").is_none_or(|v| v != "0" && v != "false")
                 }
-                b"lastRenderedPageBreak" if depth_tbl == 0 => {
+                "lastRenderedPageBreak" if depth_tbl == 0 => {
                     if para.trim().is_empty() {
                         break_before = true
                     } else {
                         break_after = true
                     }
                 }
-                b"pStyle" => style = attr(&e, b"val").unwrap_or_default(),
-                b"numPr" => list = true,
-                b"r" => {
+                "pStyle" => style = attr(&e, "val").unwrap_or_default(),
+                "numPr" => list = true,
+                "r" => {
                     run_bold = false;
                     run_italic = false;
                 }
-                b"b" => run_bold = attr(&e, b"val").is_none_or(|v| v != "0" && v != "false"),
-                b"i" => run_italic = attr(&e, b"val").is_none_or(|v| v != "0" && v != "false"),
-                b"t" => in_text = !empty,
-                b"tab" => para.push('\t'),
-                b"br" if attr(&e, b"type").as_deref() == Some("page") && depth_tbl == 0 => {
+                "b" => run_bold = attr(&e, "val").is_none_or(|v| v != "0" && v != "false"),
+                "i" => run_italic = attr(&e, "val").is_none_or(|v| v != "0" && v != "false"),
+                "t" => in_text = !empty,
+                "tab" => para.push('\t'),
+                "br" if attr(&e, "type").as_deref() == Some("page") && depth_tbl == 0 => {
                     if para.trim().is_empty() {
                         break_before = true
                     } else {
                         break_after = true
                     }
                 }
-                b"br" => para.push('\n'),
-                b"tbl" => {
+                "br" => para.push('\n'),
+                "tbl" => {
                     depth_tbl += 1;
                     if depth_tbl == 1 {
                         table = Some(vec![]);
                     }
                 }
-                b"tr" if depth_tbl == 1 => {
+                "tr" if depth_tbl == 1 => {
                     if let Some(t) = table.as_mut() {
                         t.push(vec![]);
                     }
                 }
-                b"tc" if depth_tbl == 1 => cell = Some(String::new()),
+                "tc" if depth_tbl == 1 => cell = Some(String::new()),
                 _ => {}
             },
+            Ok(X::GeneralRef(g)) if in_text => {
+                let s = reference(&g);
+                para.push_str(&s);
+                runs.push(json!({"text": s, "b": run_bold, "i": run_italic}));
+            }
             Ok(X::Text(t)) if in_text => {
-                let s = t.unescape().map(|s| s.into_owned()).unwrap_or_default();
+                let s = t.xml10_content().into_owned();
                 para.push_str(&s);
                 runs.push(json!({"text": s, "b": run_bold, "i": run_italic}));
             }
             Ok(X::End(e)) => match local(e.name().as_ref()) {
-                b"t" => in_text = false,
-                b"p" => {
+                "t" => in_text = false,
+                "p" => {
                     if let Some(c) = cell.as_mut() {
                         if !c.is_empty() {
                             c.push('\n');
@@ -289,14 +305,14 @@ fn docx(path: &Path) -> Result<Value> {
                     para.clear();
                     runs.clear();
                 }
-                b"tc" if depth_tbl == 1 => {
+                "tc" if depth_tbl == 1 => {
                     if let (Some(t), Some(c)) = (table.as_mut(), cell.take()) {
                         if let Some(row) = t.last_mut() {
                             row.push(c);
                         }
                     }
                 }
-                b"tbl" => {
+                "tbl" => {
                     depth_tbl -= 1;
                     if depth_tbl == 0 {
                         if let Some(t) = table.take() {
@@ -382,7 +398,7 @@ fn pptx(path: &Path) -> Result<Value> {
     let mut z = zip::ZipArchive::new(f)?;
     let mut names: Vec<(u32, String)> = (0..z.len())
         .filter_map(|i| {
-            let n = z.by_index(i).ok()?.name().to_string();
+            let n = z.by_index(i).ok()?.name().ok()?.to_string();
             let num = n
                 .strip_prefix("ppt/slides/slide")?
                 .strip_suffix(".xml")?
@@ -405,20 +421,19 @@ fn pptx(path: &Path) -> Result<Value> {
         loop {
             match r.read_event() {
                 Ok(X::Start(e)) | Ok(X::Empty(e)) => match local(e.name().as_ref()) {
-                    b"t" => in_t = true,
-                    b"ph" => {
-                        let t = attr(&e, b"type").unwrap_or_default();
+                    "t" => in_t = true,
+                    "ph" => {
+                        let t = attr(&e, "type").unwrap_or_default();
                         is_title_shape = t == "title" || t == "ctrTitle";
                     }
-                    b"sp" => is_title_shape = false,
+                    "sp" => is_title_shape = false,
                     _ => {}
                 },
-                Ok(X::Text(t)) if in_t => {
-                    cur.push_str(&t.unescape().map(|s| s.into_owned()).unwrap_or_default())
-                }
+                Ok(X::Text(t)) if in_t => cur.push_str(&t.xml10_content()),
+                Ok(X::GeneralRef(g)) if in_t => cur.push_str(&reference(&g)),
                 Ok(X::End(e)) => match local(e.name().as_ref()) {
-                    b"t" => in_t = false,
-                    b"p" => {
+                    "t" => in_t = false,
+                    "p" => {
                         if !cur.trim().is_empty() {
                             if is_title_shape && title_idx.is_none() {
                                 title_idx = Some(lines.len());
@@ -540,5 +555,40 @@ mod tests {
             .collect();
         assert_eq!(kinds, ["h1", "p", "page", "p", "p", "page", "p"]);
         assert_eq!(v["blocks"][1]["text"], "Texto ");
+    }
+
+    #[test]
+    fn office_text_keeps_entities() {
+        use std::io::Write;
+        let dir = tempfile::tempdir().unwrap();
+        let docx = dir.path().join("e.docx");
+        let mut z = zip::ZipWriter::new(std::fs::File::create(&docx).unwrap());
+        z.start_file(
+            "word/document.xml",
+            zip::write::SimpleFileOptions::default(),
+        )
+        .unwrap();
+        z.write_all(
+            br#"<w:document xmlns:w="w"><w:body><w:p><w:r><w:t>A &amp; B &#233; &lt;c&gt;</w:t></w:r></w:p></w:body></w:document>"#,
+        )
+        .unwrap();
+        z.finish().unwrap();
+        let v = super::docx(&docx).unwrap().to_string();
+        assert!(v.contains("A & B é <c>"), "{v}");
+
+        let pptx = dir.path().join("e.pptx");
+        let mut z = zip::ZipWriter::new(std::fs::File::create(&pptx).unwrap());
+        z.start_file(
+            "ppt/slides/slide1.xml",
+            zip::write::SimpleFileOptions::default(),
+        )
+        .unwrap();
+        z.write_all(
+            br#"<p:sld xmlns:p="p" xmlns:a="a"><a:p><a:r><a:t>Q &amp; A</a:t></a:r></a:p></p:sld>"#,
+        )
+        .unwrap();
+        z.finish().unwrap();
+        let v = super::pptx(&pptx).unwrap().to_string();
+        assert!(v.contains("Q & A"), "{v}");
     }
 }

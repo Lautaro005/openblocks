@@ -23,6 +23,8 @@ import {
   FileHtml,
   Check,
   FolderOpen as FolderNotchOpen,
+  DotsNine,
+  UsersThree,
 } from "@phosphor-icons/react";
 import { api, dirOf, stem, type TreeNode } from "../lib/api";
 import { mod, routeFor, setSidebar, setSidebarWidth, useStore } from "../lib/store";
@@ -30,6 +32,41 @@ import { t } from "../lib/i18n";
 import { FileIcon } from "./FileIcon";
 import { openMenu, openMenuAt, type MenuItem } from "./Menu";
 import { Logo } from "./Logo";
+import { Brand } from "./Brand";
+
+/** The family apps, like the app grid of an office suite: open one from here (Settings → Family WorkStudio has the rest). */
+const FAMILY: [id: string, name: string, brand: string][] = [
+  ["workstudio", "AI WorkStudio", "workstudio"],
+  ["brain", "brain", "brain"],
+  ["lumina", "Lumina", "lumina"],
+  ["opencue", "OpenCue", "opencue"],
+];
+
+async function appsMenu(el: HTMLElement) {
+  const toast = useStore.getState().toast;
+  let f: any = {};
+  try {
+    f = await api.family();
+  } catch {
+    /* the menu still offers Settings */
+  }
+  const items: MenuItem[] = [{ title: t("Apps de la familia") }];
+  for (const [id, name, brand] of FAMILY) {
+    const a = f[id] ?? {};
+    const icon = ({ size }: { size: number }) => <Brand name={brand} size={size} />;
+    items.push({
+      label: name,
+      icon,
+      hint: a.running ? t("Abierta") : a.installed ? t("Instalada") : t("No instalada"),
+      run: () =>
+        a.installed
+          ? api.familyOpen(id).catch((e) => toast(e.message, "error"))
+          : useStore.setState({ settingsTab: "family" }),
+    });
+  }
+  items.push({ sep: true }, { label: t("Familia WorkStudio…"), icon: UsersThree, run: () => useStore.setState({ settingsTab: "family" }) });
+  openMenuAt(el, items);
+}
 
 /** While the sidebar is hidden: a thin strip on the left edge that shows it floating over the page. */
 export function SidebarPeek() {
@@ -172,6 +209,9 @@ export function Sidebar({ floating = false }: { floating?: boolean }) {
           <Logo size={22} />
           <span className="vault-name">{vault?.name ?? "OpenBlocks"}</span>
           <CaretUpDown size={13} className="muted" />
+        </button>
+        <button className="btn-icon" onClick={(e) => appsMenu(e.currentTarget)} title={t("Apps de la familia")}>
+          <DotsNine size={18} />
         </button>
         <button
           className="btn-icon"

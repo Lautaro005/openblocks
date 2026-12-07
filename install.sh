@@ -167,6 +167,30 @@ install_appimage() { # $1 = the downloaded AppImage
   mv -f "$APP.new" "$APP" || fail "could not replace $APP"
 }
 
+# Checks a download against the release's SHA256SUMS.txt (published since 0.1.6). A mismatch
+# stops the install; a release from before 0.1.6, without the file, is installed with a notice.
+sha256_of() {
+  if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1
+  elif command -v shasum >/dev/null 2>&1; then shasum -a 256 "$1" | cut -d' ' -f1
+  else echo ""
+  fi
+}
+verify_download() { # $1 = asset URL, $2 = downloaded file
+  SUMS_URL="$(printf '%s\n' "$URLS" | grep '/SHA256SUMS\.txt$' | head -n1)"
+  if [ -z "$SUMS_URL" ]; then
+    say "This release has no SHA256SUMS.txt (older than 0.1.6): skipping the checksum"
+    return 0
+  fi
+  curl -fsSL "$SUMS_URL" -o "$TMP/SHA256SUMS.txt" || fail "could not download SHA256SUMS.txt"
+  name="$(basename "$1")"
+  want="$(awk -v n="$name" '$2 == n || $2 == "*" n { print $1; exit }' "$TMP/SHA256SUMS.txt")"
+  [ -n "$want" ] || fail "SHA256SUMS.txt has no entry for $name"
+  got="$(sha256_of "$2")"
+  [ -n "$got" ] || fail "sha256sum or shasum is needed to check the download"
+  [ "$got" = "$want" ] || fail "the download does not match its SHA256 ($name): not installing it"
+  ok "Checksum verified"
+}
+
 if [ "$BUILD" = 1 ]; then
   need git; need node; need npm; need cargo
   say "Building from source ($REPO@$BRANCH) — this takes a few minutes"
@@ -196,6 +220,7 @@ else
   [ -n "$URL" ] || fail "release $TAG has no download for $OS yet; use --build"
   say "Downloading $APP_NAME $TAG"
   curl -fL --progress-bar "$URL" -o "$TMP/download" || fail "download failed"
+  verify_download "$URL" "$TMP/download"
   if [ "$OS" = "Darwin" ]; then
     MNT="$TMP/mnt"
     mkdir -p "$MNT"
