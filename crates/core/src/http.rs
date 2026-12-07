@@ -109,6 +109,17 @@ async fn guard(State(port): State<u16>, req: Request, next: Next) -> Response {
 
 // ---------- static UI ----------
 
+/// The app's own page: scripts only from the app itself (no inline or injected script can run,
+/// so a note that slipped past the Markdown escaping still cannot call the API), no plugins, and
+/// only pages on this computer may frame it (AI WorkStudio in a browser), never a web site
+/// (clickjacking). `ipc:` / `ipc.localhost` are the desktop shell's own channel (window dragging).
+/// Images and media may come from the web because pages embed them (`![](https://…)`).
+pub const UI_CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; \
+img-src 'self' data: blob: https: http:; media-src 'self' data: blob: https: http:; font-src 'self' data:; \
+connect-src 'self' ipc: http://ipc.localhost; worker-src 'self' blob:; frame-src 'self' blob:; \
+object-src 'none'; base-uri 'none'; form-action 'none'; \
+frame-ancestors 'self' http://127.0.0.1:* http://localhost:*";
+
 async fn ui(req: Request) -> Response {
     let path = req.uri().path().trim_start_matches('/');
     let path = if path.is_empty() { "index.html" } else { path };
@@ -132,14 +143,21 @@ async fn ui(req: Request) -> Response {
             } else {
                 "no-cache"
             };
-            (
+            let mut r = (
                 [
                     (header::CONTENT_TYPE, mime.as_ref().to_string()),
                     (header::CACHE_CONTROL, cache.to_string()),
                 ],
                 f.data.into_owned(),
             )
-                .into_response()
+                .into_response();
+            if mime.essence_str() == "text/html" {
+                r.headers_mut().insert(
+                    header::CONTENT_SECURITY_POLICY,
+                    header::HeaderValue::from_static(UI_CSP),
+                );
+            }
+            r
         }
         None => (StatusCode::NOT_FOUND, "not found").into_response(),
     }
@@ -964,7 +982,7 @@ async fn family_status(State(st): State<Shared>) -> R {
 
 async fn family_open(State(st): State<Shared>, Json(b): Json<Value>) -> R {
     let s = st.settings.read().unwrap().clone();
-    family::open_app(b["id"].as_str().unwrap_or(""), &s)?;
+    family::open_app(b["id"].as_str().unwrap_or(""), &s).await?;
     ok()
 }
 
