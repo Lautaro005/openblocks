@@ -239,7 +239,8 @@ pub fn model_files(s: &Settings) -> Vec<ModelFile> {
     // Real paths seen, and (name, size) seen: the same model is often in two folders (the Llama
     // app's and llama.cpp's cache, or a copy in the user's folder) and must be offered once.
     let mut seen_real: std::collections::HashSet<PathBuf> = Default::default();
-    let mut seen_named: std::collections::HashSet<(String, u64)> = Default::default();
+    // (key, size) → index in `out`.
+    let mut seen_named: std::collections::HashMap<(String, u64), usize> = Default::default();
     for dir in model_dirs(s) {
         if !dir.is_dir() {
             continue;
@@ -269,15 +270,23 @@ pub fn model_files(s: &Settings) -> Vec<ModelFile> {
             if size < 1_000_000 {
                 continue;
             }
-            if !seen_named.insert((model_key(&name), size)) {
-                continue;
-            }
             let mmproj = path.parent().and_then(|d| {
                 std::fs::read_dir(d).ok()?.flatten().find_map(|f| {
                     let n = f.file_name().to_string_lossy().to_lowercase();
                     (n.starts_with("mmproj") && n.ends_with(".gguf")).then(|| f.path())
                 })
             });
+            let key = (model_key(&name), size);
+            if let Some(&i) = seen_named.get(&key) {
+                // The same model again: keep the copy that has its vision file, whichever
+                // folder was walked first (the order differs between systems).
+                if out[i].mmproj.is_none() && mmproj.is_some() {
+                    out[i].path = path;
+                    out[i].mmproj = mmproj;
+                }
+                continue;
+            }
+            seen_named.insert(key, out.len());
             out.push(ModelFile {
                 name: display_name(&path),
                 path,
