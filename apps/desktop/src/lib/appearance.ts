@@ -62,8 +62,23 @@ function lighten([r, g, b]: [number, number, number], t: number): [number, numbe
 
 let lastZoom = 1;
 
+/** Loads the @font-face rules of the fonts imported from Google Fonts (served by the local
+ *  server, so the page's CSP keeps fonts at 'self'). `bump` reloads it after an import. */
+export function loadImportedFonts(bump = false) {
+  let link = document.getElementById("ob-fonts") as HTMLLinkElement | null;
+  if (link && !bump) return;
+  if (!link) {
+    link = document.createElement("link");
+    link.id = "ob-fonts";
+    link.rel = "stylesheet";
+    document.head.appendChild(link);
+  }
+  link.href = "/api/fonts/css?v=" + Date.now();
+}
+
 export function applyAppearance(settings: any) {
   const a = appearanceOf(settings);
+  loadImportedFonts();
   const root = document.documentElement;
   const css = root.style;
   root.dataset.palette = a.palette;

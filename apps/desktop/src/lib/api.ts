@@ -43,6 +43,9 @@ export type Status = {
   platform: string;
 };
 
+/** A font family imported from Google Fonts and kept on this computer. */
+export type Font = { family: string; slug: string; files: number; source: string };
+
 export type Cell = string | number | boolean | null;
 export type Sheet = { name: string; rows: Cell[][]; formulas: Record<string, string> };
 export type SheetBook = { sheets: Sheet[]; writable: boolean };
@@ -143,6 +146,9 @@ export const api = {
   upload: (folder: string, file: File) =>
     req<{ path: string; size: number }>("POST", "/api/upload" + q({ folder, name: file.name }), undefined, file),
   preview: (path: string) => req<any>("GET", "/api/preview" + q({ path })),
+  fonts: () => req<Font[]>("GET", "/api/fonts"),
+  importFont: (url: string) => req<Font>("POST", "/api/fonts", { url }),
+  removeFont: (slug: string) => req("DELETE", "/api/fonts" + q({ slug })),
   zoom: (factor: number) => req<{ native: boolean }>("POST", "/api/zoom", { factor }),
   sheet: (path: string) => req<SheetBook>("GET", "/api/sheet" + q({ path })),
   saveSheet: (path: string, sheets: Sheet[]) => req<{ ok: boolean }>("PUT", "/api/sheet" + q({ path }), { sheets }),

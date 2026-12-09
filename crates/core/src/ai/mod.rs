@@ -3,6 +3,7 @@
 //! are logged into (Claude Code, Codex) and their OpenCue agents. Agents read and edit the vault with
 //! the tools in `tools.rs`; every edit can be undone.
 
+pub mod context;
 pub mod providers;
 pub mod tools;
 
@@ -42,6 +43,8 @@ pub struct Msg {
     /// Files the user attached to this message: `{id, name}`.
     pub files: Vec<Value>,
     pub error: String,
+    /// A notice shown above the reply, e.g. that the conversation was summarized to fit.
+    pub notice: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
@@ -53,6 +56,13 @@ pub struct Chat {
     pub updated: u64,
     pub model: String,
     pub messages: Vec<Msg>,
+    /// Summary of `messages[..summary_upto]`, sent instead of them once the conversation outgrew
+    /// the model's context (autocompact).
+    pub summary: String,
+    pub summary_upto: usize,
+    /// How full the model's context was on the last reply (tokens), for the meter in the chat.
+    pub ctx_used: usize,
+    pub ctx_window: usize,
 }
 
 #[derive(Deserialize, Debug, Default, Clone)]
@@ -131,6 +141,11 @@ pub struct Run {
     pub thinking: String,
     pub tools: Vec<Value>,
     pub edits: Vec<Value>,
+    /// New summary and how many messages it covers, when the conversation was compacted.
+    pub compact: Option<(String, usize)>,
+    /// Tokens sent and the model's window, for the context meter.
+    pub ctx: (usize, usize),
+    pub notice_text: String,
 }
 
 impl AiState {
@@ -176,6 +191,10 @@ impl Run {
     pub fn edit(&mut self, e: Value) {
         self.edits.push(e.clone());
         let _ = self.tx.send(json!({"kind": "edit", "edit": e}));
+    }
+    pub fn notice(&mut self, t: &str) {
+        let _ = self.tx.send(json!({"kind": "notice", "text": t}));
+        self.notice_text = t.to_string();
     }
     pub fn cancelled(&self) -> bool {
         self.cancel.load(Ordering::Relaxed)
@@ -277,6 +296,10 @@ pub async fn models(st: &Shared, refresh: bool) -> Vec<Value> {
     // llama.cpp: what the Llama app (or llama-server) serves, then the model files it downloaded
     // that it is not serving right now, run with our own llama-server.
     let served: Vec<String> = lc.map(|(_, m)| m).unwrap_or_default();
+    let served_keys: Vec<String> = served
+        .iter()
+        .map(|x| crate::llamacpp::model_key(x))
+        .collect();
     for n in &served {
         out.push(m(
             format!("llamacpp:{n}"),
@@ -292,11 +315,8 @@ pub async fn models(st: &Shared, refresh: bool) -> Vec<Value> {
             .await
             .unwrap_or_default();
         for f in files {
-            let stem = f.name.to_lowercase();
-            if served.iter().any(|x| {
-                let x = x.to_lowercase();
-                x == stem || x.ends_with(&format!("/{stem}")) || x.ends_with(&format!(":{stem}"))
-            }) {
+            // A file the server is already serving shows up once, as the served model.
+            if served_keys.contains(&crate::llamacpp::model_key(&f.path.to_string_lossy())) {
                 continue;
             }
             out.push(m(
@@ -439,6 +459,10 @@ pub async fn models(st: &Shared, refresh: bool) -> Vec<Value> {
                         "local": false, "tools": true, "face": a.face, "agent_model": a.model}),
         );
     }
+    // One entry per id: the same model can come from two sources (a custom model also served,
+    // a server listed under two addresses), and the picker and Settings list each id once.
+    let mut ids = std::collections::HashSet::new();
+    out.retain(|x| ids.insert(x["id"].as_str().unwrap_or("").to_string()));
     *st.ai.models.lock().unwrap() = Some((Instant::now(), out.clone()));
     out
 }
@@ -648,6 +672,12 @@ fn page_block(v: &Vault, rel: &str, max: usize) -> Option<String> {
 
 /// What a prompt is built for.
 pub struct PromptOpts<'a> {
+    /// 0.12–1: how much room the open page and attachments get (small for small windows).
+    pub scale: f32,
+    /// Summary of the earlier conversation (autocompact).
+    pub summary: &'a str,
+    /// Vault items found from the user's words before the model runs (for local models).
+    pub hints: &'a str,
     /// The model can call the vault tools.
     pub tools: bool,
     pub can_edit: bool,
@@ -694,7 +724,7 @@ pub fn system_prompt(v: &Vault, s: &Settings, req: &SendReq, o: &PromptOpts) -> 
 
     p.push_str("# How to work\n");
     if o.tools {
-        p.push_str("1. Look before you answer. For anything about the user's notes, use search_pages (try two or three wordings), then read_page. Never guess what a page says, which pages exist or what they're called.\n");
+        p.push_str("1. Look before you answer. When the user names a folder, page or file (even part of its name, without accents), use find_by_name first. To find what the notes say, use search_pages with one to three key words — add `folder` to search inside one folder — then read_page the results. To see what a folder holds, list_pages with its name. If a search finds nothing, try a synonym or a single word, or list the folder and read its pages. Never say something isn't in the vault until you've tried find_by_name and search_pages, and never guess what a page says, which pages exist or what they're called.\n");
         if o.can_edit {
             p.push_str("2. When the user asks for a change — write, add, draft, fix, summarize into a page, make a page, organize, sort, move, rename, delete — do it in the vault with the tools. Don't paste a page into the chat when they asked you to put it in their notes.\n");
             p.push_str("3. Make the smallest change that does the job. Read a page before editing it, then prefer edit_page with append, insert_after or replace_text; use mode replace only to restructure most of a page. Don't touch parts the user didn't ask about.\n");
@@ -749,7 +779,7 @@ pub fn system_prompt(v: &Vault, s: &Settings, req: &SendReq, o: &PromptOpts) -> 
 
     let mut ctx = String::new();
     if let Some(pg) = req.page.as_deref().filter(|p| !p.is_empty()) {
-        if let Some(b) = page_block(v, pg, 24_000) {
+        if let Some(b) = page_block(v, pg, (24_000.0 * o.scale) as usize) {
             ctx.push_str(&format!(
                 "## The page the user has open\n\"This page\" means this one.\n{b}\n\n"
             ));
@@ -765,13 +795,14 @@ pub fn system_prompt(v: &Vault, s: &Settings, req: &SendReq, o: &PromptOpts) -> 
         if Some(mpath.as_str()) == req.page.as_deref() {
             continue;
         }
-        if let Some(b) = page_block(v, mpath, 12_000) {
+        if let Some(b) = page_block(v, mpath, (12_000.0 * o.scale) as usize) {
             ctx.push_str(&format!("## A page the user added with @\n{b}\n\n"));
         }
     }
     if !o.attachments.is_empty() {
         ctx.push_str("## Files attached to this conversation\n");
-        let mut budget: usize = 80_000;
+        let mut budget: usize = (80_000.0 * o.scale) as usize;
+        let per_file = (30_000.0 * o.scale.max(0.3)) as usize;
         for (i, a) in o.attachments.iter().enumerate().rev() {
             let text = o.attachment_texts.get(i).cloned().unwrap_or_default();
             let size = std::fs::metadata(&a.path).map(|m| m.len()).unwrap_or(0);
@@ -783,7 +814,7 @@ pub fn system_prompt(v: &Vault, s: &Settings, req: &SendReq, o: &PromptOpts) -> 
                 ));
                 continue;
             }
-            let take = budget.min(30_000);
+            let take = budget.min(per_file);
             if take < 500 {
                 ctx.push_str(&format!(
                     "### {}\n(use read_attachment to read it)\n\n",
@@ -803,6 +834,18 @@ pub fn system_prompt(v: &Vault, s: &Settings, req: &SendReq, o: &PromptOpts) -> 
                 a.name
             ));
         }
+    }
+    if !o.hints.is_empty() {
+        ctx.push_str(&format!(
+            "## Vault items that may be related\nFound automatically from the words of the user's message (names first, then page text). They may be off: check with the tools before relying on them.\n{}\n\n",
+            o.hints
+        ));
+    }
+    if !o.summary.trim().is_empty() {
+        p.push_str(&format!(
+            "\n# Earlier in this conversation (summary)\nThe first part of this conversation was condensed to fit what you can read. Treat it as what was said before:\n{}\n",
+            o.summary.trim()
+        ));
     }
     if !ctx.is_empty() {
         p.push_str("\n# Context for this message\n");
@@ -922,6 +965,9 @@ pub async fn send(st: Shared, req: SendReq, tx: UnboundedSender<Value>) -> Resul
             thinking: String::new(),
             tools: vec![],
             edits: vec![],
+            compact: None,
+            ctx: (0, 0),
+            notice_text: String::new(),
         };
         let can_edit = s.ai.edits != "read";
         let r = run_model(
@@ -944,8 +990,17 @@ pub async fn send(st: Shared, req: SendReq, tx: UnboundedSender<Value>) -> Resul
             edits: run.edits.clone(),
             model: model.clone(),
             ts: util::now(),
+            notice: run.notice_text.clone(),
             ..Default::default()
         };
+        if let Some((sum, upto)) = run.compact.take() {
+            chat.summary = sum;
+            chat.summary_upto = upto;
+        }
+        if run.ctx.1 > 0 {
+            chat.ctx_used = run.ctx.0;
+            chat.ctx_window = run.ctx.1;
+        }
         match r {
             Ok(()) => {
                 if run.text.trim().is_empty() && run.edits.is_empty() && !run.cancelled() {
@@ -1053,44 +1108,146 @@ async fn run_model(
         run.delta(&reply);
         return Ok(());
     }
-    let sys = system_prompt(
-        v,
-        s,
-        req,
-        &PromptOpts {
-            tools: true,
-            can_edit,
-            agent: r.agent.as_ref(),
-            attachments: &ctx.attachments,
-            attachment_texts: &texts,
-        },
-    );
+    let opts = |scale: f32, summary: &'_ str, hints: &'_ str| -> String {
+        system_prompt(
+            v,
+            s,
+            req,
+            &PromptOpts {
+                scale,
+                summary,
+                hints,
+                tools: true,
+                can_edit,
+                agent: r.agent.as_ref(),
+                attachments: &ctx.attachments,
+                attachment_texts: &texts,
+            },
+        )
+    };
     match r.kind {
         "claude" => {
+            let sys = opts(1.0, "", "");
             providers::claude_cli(run, v, &ctx, &r.model, &sys, &transcript(prior, text)).await
         }
         "codex" => {
+            let sys = opts(1.0, "", "");
             providers::codex_cli(run, v, &ctx, &r.model, &sys, &transcript(prior, text)).await
         }
         _ => {
-            let mut history: Vec<(String, String)> = prior
-                .messages
-                .iter()
-                .filter(|m| !m.text.trim().is_empty())
-                .map(|m| (m.role.clone(), m.text.clone()))
-                .collect();
-            // Keep the last ~60k characters of history.
-            let mut total = 0;
-            let mut keep = history.len();
-            for (i, (_, t)) in history.iter().enumerate().rev() {
-                total += t.len();
-                if total > 60_000 {
-                    break;
-                }
-                keep = i;
+            let window = context::window(r.kind, &r.base, &r.model).await;
+            let scale = context::scale(window);
+            let local = r.kind == "ollama" || util::is_loopback_url(&r.base);
+            // Small local models often don't search, or search badly: look up what the user's
+            // words point to in the vault and hand it to them.
+            let hints = if local {
+                vault_hints(v, text)
+            } else {
+                String::new()
+            };
+            let mut summary = prior.summary.clone();
+            let mut upto = prior.summary_upto.min(prior.messages.len());
+            let mut sys = opts(scale, &summary, &hints);
+            let defs = serde_json::to_string(&tools::definitions(
+                can_edit,
+                &ctx.pills,
+                !ctx.attachments.is_empty(),
+            ))
+            .unwrap_or_default();
+            let reserve = (window / 5).clamp(768, 8_192);
+            let fixed = |sys: &str| {
+                context::tokens(sys) + context::tokens(&defs) + context::tokens(text) + reserve
+            };
+            let en = s.english();
+
+            // The message alone doesn't fit: say so plainly instead of sending a cut-off request.
+            if fixed(&sys) > window {
+                let need = fixed(&opts(scale, "", "")) - reserve;
+                run.ctx = (need, window);
+                bail!(
+                    "{}",
+                    if en {
+                        format!("This message is too long for {}: it needs about {}k tokens and the model can read about {}k at a time. Shorten it, split it into parts, attach fewer or smaller files (or turn off the open page), or pick a model with a larger context.", r.model, context::k(need), context::k(window))
+                    } else {
+                        format!("Este mensaje es demasiado largo para {}: necesita unos {} mil tokens y el modelo puede leer unos {} mil de una vez. Acortalo, dividilo en partes, adjuntá menos archivos o más chicos (o sacá la página abierta), o elegí un modelo con más contexto.", r.model, context::k(need), context::k(window))
+                    }
+                );
             }
-            history.drain(..keep);
+
+            let hist_of = |from: usize| -> Vec<(String, String)> {
+                prior.messages[from..]
+                    .iter()
+                    .filter(|m| !m.text.trim().is_empty())
+                    .map(|m| (m.role.clone(), m.text.clone()))
+                    .collect()
+            };
+            let size = |h: &[(String, String)]| {
+                h.iter().map(|(_, t)| context::tokens(t) + 4).sum::<usize>()
+            };
+            let mut history = hist_of(upto);
+            let budget = window.saturating_sub(fixed(&sys));
+            if size(&history) > budget {
+                // Autocompact: keep the most recent messages that fit in half the room, starting
+                // on a user message, and condense everything before them.
+                let mut keep_from = prior.messages.len();
+                let mut used = 0;
+                for i in (upto..prior.messages.len()).rev() {
+                    let t = context::tokens(&prior.messages[i].text) + 4;
+                    if used + t > budget / 2 {
+                        break;
+                    }
+                    used += t;
+                    keep_from = i;
+                }
+                while keep_from < prior.messages.len() && prior.messages[keep_from].role != "user" {
+                    keep_from += 1;
+                }
+                let old: Vec<&Msg> = prior.messages[upto..keep_from]
+                    .iter()
+                    .filter(|m| !m.text.trim().is_empty())
+                    .collect();
+                let max_summary = (budget / 3).clamp(200, 1_500);
+                let compacted = summarize(&r, &summary, &old, window, max_summary).await;
+                let (new_summary, notice) = match compacted {
+                    Ok(t) if !t.trim().is_empty() => (
+                        t,
+                        if en {
+                            "This conversation got long for this model, so I summarized the earlier messages to keep going. It remembers the important parts, not every detail. If you change topics, a new conversation works better."
+                        } else {
+                            "La conversación se hizo larga para este modelo, así que resumí los mensajes anteriores para poder seguir. Recuerda lo importante, aunque no cada detalle. Si cambiás de tema, conviene empezar una conversación nueva."
+                        },
+                    ),
+                    _ => (
+                        summary.clone(),
+                        if en {
+                            "This conversation got long for this model and I couldn't summarize it, so the oldest messages were left out. If something from the beginning matters, repeat it or start a new conversation."
+                        } else {
+                            "La conversación se hizo larga para este modelo y no pude resumirla, así que dejé afuera los mensajes más viejos. Si algo del principio importa, repetilo o empezá una conversación nueva."
+                        },
+                    ),
+                };
+                summary = context_clip(&new_summary, max_summary);
+                upto = keep_from;
+                run.notice(notice);
+                run.compact = Some((summary.clone(), upto));
+                sys = opts(scale, &summary, &hints);
+                history = hist_of(upto);
+                // Still too big (a huge last answer): drop from the oldest kept.
+                let budget = window.saturating_sub(fixed(&sys));
+                while size(&history) > budget && history.len() > 1 {
+                    history.remove(0);
+                }
+            }
             history.push(("user".into(), text.to_string()));
+            // Anthropic wants the conversation to start with the user.
+            while history.len() > 1 && history[0].0 != "user" {
+                history.remove(0);
+            }
+            let used = fixed(&sys) - reserve + size(&history);
+            run.ctx = (used, window);
+            let _ = run
+                .tx
+                .send(json!({"kind": "usage", "used": used, "window": window}));
             match r.kind {
                 "anthropic" => {
                     providers::anthropic(run, &ctx, &r.key, &r.model, &sys, &history).await
@@ -1100,6 +1257,120 @@ async fn run_model(
             }
         }
     }
+}
+
+fn context_clip(s: &str, max_tokens: usize) -> String {
+    util::clip(s.trim(), max_tokens * 7 / 2)
+}
+
+/// Condenses `old` (and the summary there already was) with the same model, without tools.
+async fn summarize(
+    r: &Route,
+    prev: &str,
+    old: &[&Msg],
+    window: usize,
+    max_tokens: usize,
+) -> Result<String> {
+    let room = window.saturating_sub(max_tokens + context::tokens(context::SUMMARY_PROMPT) + 512);
+    let mut convo = String::new();
+    // Newest last; if it doesn't all fit, the oldest part is cut (the previous summary covers it).
+    for m in old {
+        let who = if m.role == "user" {
+            "User"
+        } else {
+            "Assistant"
+        };
+        convo.push_str(&format!("{who}: {}\n\n", m.text.trim()));
+    }
+    let mut body = String::new();
+    if !prev.trim().is_empty() {
+        body.push_str(&format!(
+            "Summary of what came before:\n{}\n\n",
+            prev.trim()
+        ));
+    }
+    let max_chars = (room * 7 / 2).saturating_sub(body.len()).max(2_000);
+    if convo.len() > max_chars {
+        let mut st = convo.len() - max_chars;
+        while !convo.is_char_boundary(st) {
+            st += 1;
+        }
+        convo = format!("[…]\n{}", &convo[st..]);
+    }
+    body.push_str("Conversation to condense:\n\n");
+    body.push_str(&convo);
+    body.push_str(&format!(
+        "\n\nWrite the summary now, in at most about {} words.",
+        max_tokens * 3 / 4
+    ));
+    let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+    let mut run = Run {
+        tx,
+        cancel: Arc::new(AtomicBool::new(false)),
+        text: String::new(),
+        thinking: String::new(),
+        tools: vec![],
+        edits: vec![],
+        compact: None,
+        ctx: (0, 0),
+        notice_text: String::new(),
+    };
+    let history = vec![("user".to_string(), body)];
+    let sys = context::SUMMARY_PROMPT;
+    tokio::time::timeout(Duration::from_secs(240), async {
+        match r.kind {
+            "anthropic" => {
+                providers::anthropic_plain(&mut run, &r.key, &r.model, sys, &history).await
+            }
+            "ollama" => providers::ollama_plain(&mut run, &r.base, &r.model, sys, &history).await,
+            _ => providers::openai_plain(&mut run, &r.base, &r.key, &r.model, sys, &history).await,
+        }
+    })
+    .await
+    .map_err(|_| anyhow::anyhow!("timeout"))??;
+    Ok(run.text)
+}
+
+/// What the user's words point to in the vault: folders, pages and files named like them, and
+/// pages whose text has most of them. A few lines, for models that don't search well.
+fn vault_hints(v: &Vault, text: &str) -> String {
+    let words: Vec<String> = crate::search::terms(text)
+        .into_iter()
+        .filter(|w| w.chars().count() >= 4)
+        .take(8)
+        .collect();
+    if words.is_empty() {
+        return String::new();
+    }
+    let q = words.join(" ");
+    let mut lines = vec![];
+    for h in crate::search::find_by_name(v, &q, "", None, 6) {
+        lines.push(format!(
+            "- {} \"{}\" ({})",
+            h["kind"].as_str().unwrap_or(""),
+            h["name"].as_str().unwrap_or(""),
+            h["path"].as_str().unwrap_or("")
+        ));
+    }
+    let need = words.len().div_ceil(2).max(1) as u64;
+    for h in crate::search::agent_search(v, &q, "", 6) {
+        if h["matched"].as_u64().unwrap_or(0) < need {
+            continue;
+        }
+        let p = h["path"].as_str().unwrap_or("");
+        if lines.iter().any(|l| l.contains(&format!("({p})"))) {
+            continue;
+        }
+        lines.push(format!(
+            "- page text \"{}\" ({p}): {}",
+            h["title"].as_str().unwrap_or(""),
+            util::clip(h["snippet"].as_str().unwrap_or(""), 160)
+        ));
+        if lines.len() >= 10 {
+            break;
+        }
+    }
+    lines.join("\n")
 }
 
 /// One-shot text actions from the editor (improve, shorten, translate, write here…). Streams
@@ -1171,6 +1442,9 @@ pub async fn inline(
         thinking: String::new(),
         tools: vec![],
         edits: vec![],
+        compact: None,
+        ctx: (0, 0),
+        notice_text: String::new(),
     };
     let none = tools::Ctx {
         vault: v.clone(),

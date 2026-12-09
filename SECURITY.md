@@ -39,7 +39,7 @@ reproduce and the impact you expect. Remove API keys, page contents and personal
   absolute paths, `..` and the `.openblocks` folder are refused. Files from the vault are served with
   `Content-Security-Policy: sandbox` and HTML is served as plain text, so a note or attachment cannot run scripts in the
   app (HTML artifacts, below, run only in an isolated frame). Rendered Markdown escapes raw HTML, and links open in your system browser, never inside the app window.
-- **Agents can be undone.** AI agents can only use the tools OpenBlocks gives them (search, read, list, backlinks,
+- **Agents can be undone.** AI agents can only use the tools OpenBlocks gives them (search, find by name, read, list, backlinks,
   create, edit, set property, and — only when you turn them on — web search/fetch, brain search, brain skills and notes
   (`brain_skills`, `brain_read`, read-only) and Lumina search). Every edit
   keeps a history copy first and shows an Undo card. You can make agents read-only in Settings → AI. Content an agent
@@ -75,6 +75,17 @@ reproduce and the impact you expect. Remove API keys, page contents and personal
   `[::1]`), checked on the parsed URL since 0.1.6 (an address with user info or a longer host name is refused). GGUF files found in llama.cpp's and the Llama app's folders, the Hugging Face cache and the folder you pick
   are run with `llama-server` on `127.0.0.1` and a random port; a chat can only load a file from that list (a model id
   that names any other path is refused). Nothing is copied or downloaded.
+- **Fonts from Google Fonts (0.1.7)** (`crates/core/src/fonts.rs`). When you import a font in Settings → Appearance,
+  the app downloads its stylesheet from `fonts.googleapis.com` and its files from `fonts.gstatic.com` only (redirects
+  are not followed; at most 48 files of 4 MB each) into `~/.openblocks/fonts/<name>/` and serves them from the local
+  server, so the page's CSP stays at `font-src 'self'` and nothing is fetched from Google when the app opens. The family
+  name must be a plain name (letters, digits, spaces, `-`, `_`), so it cannot break out of the CSS; `/api/fonts/file/…`
+  serves only the numbered `.woff2`/`.ttf` files it wrote, never another path. Importing and removing fonts need the
+  `X-OpenBlocks` header like every other change.
+- **Chat context (0.1.7).** Autocompact summarizes the earlier part of a long conversation with the **same model** you
+  chose (no other service is contacted) and stores the summary in the chat file in your vault
+  (`.openblocks/chats`). For local models, the vault lookup that runs before the model (names and text that match your
+  message) stays on your computer and goes only to that local model.
 - **Importing from Notion** (`crates/core/src/import/`). The integration token is held in memory for one import, sent
   only to `api.notion.com` and never saved or logged. Files Notion hosts are downloaded from the signed links its API
   returns. A `.zip` export is unpacked into a temporary folder with every entry checked to stay inside it (no `..` or

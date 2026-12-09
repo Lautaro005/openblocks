@@ -770,6 +770,62 @@ async fn zoom_h(Json(b): Json<Value>) -> R {
     Ok(Json(json!({"native": crate::zoom(f)})))
 }
 
+// ---------- fonts imported from Google Fonts ----------
+
+async fn fonts_list() -> R {
+    Ok(Json(json!(crate::fonts::list())))
+}
+
+async fn fonts_import(State(st): State<Shared>, Json(b): Json<Value>) -> R {
+    let input = b["url"].as_str().unwrap_or("").to_string();
+    let en = st.settings.read().unwrap().english();
+    match crate::fonts::import(&input).await {
+        Ok(v) => Ok(Json(v)),
+        Err(e) => {
+            let msg = e.to_string();
+            let msg = if en { msg } else { crate::fonts::spanish(&msg) };
+            Err(ApiError(StatusCode::BAD_REQUEST, msg))
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct SlugQ {
+    slug: String,
+}
+
+async fn fonts_remove(Query(q): Query<SlugQ>) -> R {
+    crate::fonts::remove(&q.slug).map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.to_string()))?;
+    ok()
+}
+
+async fn fonts_css() -> Response {
+    (
+        [
+            (header::CONTENT_TYPE, "text/css; charset=utf-8"),
+            (header::CACHE_CONTROL, "no-cache"),
+        ],
+        crate::fonts::css(),
+    )
+        .into_response()
+}
+
+async fn fonts_file(
+    axum::extract::Path((slug, name)): axum::extract::Path<(String, String)>,
+) -> Response {
+    match crate::fonts::file(&slug, &name) {
+        Some((bytes, mime)) => (
+            [
+                (header::CONTENT_TYPE, mime),
+                (header::CACHE_CONTROL, "max-age=31536000, immutable"),
+            ],
+            bytes,
+        )
+            .into_response(),
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
 async fn open_h(State(st): State<Shared>, Json(b): Json<Value>) -> R {
     if let Some(url) = b["url"].as_str() {
         sys::open_url(url)?;
@@ -1349,6 +1405,12 @@ pub fn router(st: Shared, port: u16) -> Router {
         .route("/api/text", put(text_put))
         .route("/api/file/create", post(file_create))
         .route("/api/zoom", post(zoom_h))
+        .route(
+            "/api/fonts",
+            get(fonts_list).post(fonts_import).delete(fonts_remove),
+        )
+        .route("/api/fonts/css", get(fonts_css))
+        .route("/api/fonts/file/{slug}/{name}", get(fonts_file))
         .route("/api/open", post(open_h))
         .route("/api/daily", post(daily))
         .route("/api/templates", get(templates))
