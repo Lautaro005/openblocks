@@ -54,8 +54,16 @@ export function Home() {
                 <FileText size={16} />
                 <span className="recent-title">{r.title}</span>
                 {r.folder && (
-                  <span className="recent-folder">
-                    <Folder size={12} /> {r.folder}
+                  <span className="recent-folder" aria-label={r.folder} tabIndex={-1}>
+                    <Folder size={15} />
+                    <span className="recent-path" role="tooltip">
+                      {r.folder.split("/").map((seg: string, i: number) => (
+                        <span key={i}>
+                          {i > 0 && <span className="recent-sep">/</span>}
+                          {seg}
+                        </span>
+                      ))}
+                    </span>
                   </span>
                 )}
                 <span className="recent-time">{timeAgo(r.mtime)}</span>

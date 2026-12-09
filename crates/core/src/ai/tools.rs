@@ -62,14 +62,19 @@ pub fn definitions(ctx_edit: bool, pills: &[String], attachments: bool) -> Vec<V
     }
     let mut v = vec![
         tool("search_pages",
-             "Full-text search over the vault's pages (titles and bodies). Returns path, title and a snippet for each hit, best first. Start here whenever the user mentions something that may be in their notes. `#tag` filters by tag. Try 2-3 different wordings before concluding something is not in the vault.",
-             json!({"query": {"type": "string", "description": "words to look for, or #tag"},
+             "Searches the text of the vault's pages and the names of its files. Accents and case don't matter and a page that has only some of the words still shows up (ranked lower), so use 1-3 key words, not a whole sentence. `folder` searches only inside that folder and its subfolders (its name is enough, e.g. \"Derecho Comercial\"). `#tag` filters by tag. Returns path, title and a snippet, best first. If nothing comes up, try a synonym or a single word, or list_pages the folder and read the pages.",
+             json!({"query": {"type": "string", "description": "key words, or #tag"},
+                    "folder": {"type": "string", "description": "optional: only search inside this folder (path or name)"},
                     "limit": {"type": "integer", "description": "1-30, default 10"}}), &["query"]),
+        tool("find_by_name",
+             "Finds folders, pages and files by their NAME (not their content). Accents and case don't matter, the words can be in any order and can be part of a name: \"comercial\" finds \"Elementos de Derecho Comercial\". Use it whenever the user names a folder, a page or a file, or asks where something is. Then use list_pages on a folder or read_page on a page.",
+             json!({"name": {"type": "string", "description": "the name or part of it"},
+                    "kind": {"type": "string", "enum": ["any", "folder", "page", "file"], "description": "default any"}}), &["name"]),
         tool("read_page",
              "Reads one page (its Markdown with YAML properties) or the text of a file in the vault (pdf, docx, xlsx, pptx, csv, txt, html; images and scanned PDFs are read by the local vision model when it is installed). `path` is the vault path from search_pages/list_pages, or just a page title. Read a page before editing it.",
              json!({"path": {"type": "string"}}), &["path"]),
         tool("list_pages",
-             "Lists folders, pages and files under a folder, as an indented tree with each item's path. Empty `folder` lists the whole vault. Use it to see how the vault is organized before creating or moving things.",
+             "Lists folders, pages and files under a folder, as an indented tree with each item's path. Empty `folder` lists the whole vault. The folder can be its path or just its name (accents and case don't matter). Use it to see what a folder holds and how the vault is organized before creating or moving things.",
              json!({"folder": {"type": "string", "description": "vault folder; empty for the whole vault"}}), &[]),
         tool("backlinks",
              "Pages that link to a page, and pages that mention its title without linking (unlinked mentions).",
@@ -215,8 +220,29 @@ fn find(v: &Vault, p: &str) -> Result<String> {
     if v.abs(&md).map(|a| a.exists()).unwrap_or(false) {
         return Ok(md);
     }
-    v.resolve(p)
-        .ok_or_else(|| anyhow!("nothing called {p} in the vault (use search_pages or list_pages)"))
+    if let Some(r) = v.resolve(p) {
+        return Ok(r);
+    }
+    // A title written without accents or with other case, or part of a name: take the best page
+    // or file if it matches every word.
+    let hits = crate::search::find_by_name(v, p, "", None, 5);
+    if let Some(h) = hits.iter().find(|h| h["kind"] != "folder") {
+        let path = h["path"].as_str().unwrap_or("").to_string();
+        let name = h["name"].as_str().unwrap_or("");
+        let words = crate::search::terms(p);
+        let f = crate::search::fold(name);
+        if !words.is_empty() && words.iter().all(|w| f.contains(w.as_str())) {
+            return Ok(path);
+        }
+    }
+    let close: Vec<&str> = hits.iter().filter_map(|h| h["path"].as_str()).collect();
+    if close.is_empty() {
+        bail!("nothing called {p} in the vault (use find_by_name, search_pages or list_pages)")
+    }
+    bail!(
+        "nothing called exactly {p}. Did you mean: {}?",
+        close.join(", ")
+    )
 }
 
 /// A vault path for a file an agent writes, with one of `exts` (`default` is added otherwise).
@@ -282,18 +308,99 @@ pub async fn exec(ctx: &Ctx, name: &str, args: &Value) -> Result<Output> {
     match name {
         "search_pages" => {
             let lim = args["limit"].as_u64().unwrap_or(10).clamp(1, 30) as usize;
-            let hits = crate::search::search(v, s(args, "query"), lim);
+            let q = s(args, "query");
+            let folder = match s(args, "folder").trim() {
+                "" => String::new(),
+                f => crate::search::resolve_folder(v, f).map_err(|e| anyhow!(e))?,
+            };
+            let where_ = if folder.is_empty() {
+                String::new()
+            } else {
+                format!(" in {folder}")
+            };
+            let hits = crate::search::agent_search(v, q, &folder, lim);
             if hits.is_empty() {
-                return Ok(out("No pages matched. Try other words, or list_pages."));
+                // Maybe they meant a name: say what has that name instead of "nothing".
+                let named = crate::search::find_by_name(
+                    v,
+                    q,
+                    "",
+                    (!folder.is_empty()).then_some(folder.as_str()),
+                    8,
+                );
+                if !named.is_empty() {
+                    let lines: Vec<String> = named
+                        .iter()
+                        .map(|h| {
+                            format!(
+                                "- {} {} ({})",
+                                h["kind"].as_str().unwrap_or(""),
+                                h["name"].as_str().unwrap_or(""),
+                                h["path"].as_str().unwrap_or("")
+                            )
+                        })
+                        .collect();
+                    return Ok(out(format!(
+                        "No page text matched{where_}, but these have it in their name:\n{}",
+                        lines.join("\n")
+                    )));
+                }
+                return Ok(out(format!(
+                    "No pages matched{where_}. Try one word or a synonym, find_by_name for names, or list_pages{} and read the pages.",
+                    if folder.is_empty() { String::new() } else { format!(" \"{folder}\"") }
+                )));
             }
             let lines: Vec<String> = hits
                 .iter()
                 .map(|h| {
+                    let partial = match (h["matched"].as_u64(), h["of"].as_u64()) {
+                        (Some(m), Some(o)) if m < o => format!(" [matches {m} of {o} words]"),
+                        _ => String::new(),
+                    };
                     format!(
-                        "- [[{}]] ({}) — {}",
+                        "- [[{}]] ({}){partial} — {}",
                         h["title"].as_str().unwrap_or(""),
                         h["path"].as_str().unwrap_or(""),
                         h["snippet"].as_str().unwrap_or("")
+                    )
+                })
+                .collect();
+            Ok(out(format!(
+                "{} results{where_}:\n{}",
+                hits.len(),
+                lines.join("\n")
+            )))
+        }
+        "find_by_name" => {
+            let kind = match s(args, "kind") {
+                "folder" => "folder",
+                "page" => "page",
+                "file" => "file",
+                _ => "",
+            };
+            let q = s(args, "name");
+            if q.trim().is_empty() {
+                bail!("empty name");
+            }
+            let hits = crate::search::find_by_name(v, q, kind, None, 20);
+            if hits.is_empty() {
+                return Ok(out(format!(
+                    "Nothing is named like \"{q}\". Try part of the name or another word, or list_pages to see the folders."
+                )));
+            }
+            let lines: Vec<String> = hits
+                .iter()
+                .map(|h| {
+                    let k = h["kind"].as_str().unwrap_or("");
+                    let mark = match k {
+                        "folder" => "📁 folder",
+                        "page" => "page",
+                        _ => "📎 file",
+                    };
+                    format!(
+                        "- {mark}: {} ({})",
+                        h["name"].as_str().unwrap_or(""),
+                        h["path"].as_str().unwrap_or("")
                     )
                 })
                 .collect();
@@ -335,7 +442,13 @@ pub async fn exec(ctx: &Ctx, name: &str, args: &Value) -> Result<Output> {
             )))
         }
         "list_pages" => {
-            let folder = s(args, "folder").trim_matches('/');
+            let want = s(args, "folder").trim().trim_matches('/');
+            let folder_owned = if want.is_empty() {
+                String::new()
+            } else {
+                crate::search::resolve_folder(v, want).map_err(|e| anyhow!(e))?
+            };
+            let folder = folder_owned.as_str();
             let mut nodes = v.tree();
             if !folder.is_empty() {
                 let mut cur = nodes.clone();
@@ -362,10 +475,15 @@ pub async fn exec(ctx: &Ctx, name: &str, args: &Value) -> Result<Output> {
             if budget == 0 {
                 text.push_str("… (more items: list a subfolder)\n");
             }
-            Ok(out(if text.is_empty() {
-                "(empty)".into()
+            let head = if folder.is_empty() {
+                String::new()
             } else {
-                text
+                format!("📁 {folder}\n")
+            };
+            Ok(out(if text.is_empty() {
+                format!("{head}(empty)")
+            } else {
+                format!("{head}{text}")
             }))
         }
         "find_images" => {
@@ -740,6 +858,50 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(r.edit.as_ref().unwrap()["action"], "replace");
+    }
+
+    #[tokio::test]
+    async fn agents_find_folders_and_search_inside_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir
+            .path()
+            .join("Universidad/Elementos de Derecho Comercial/Arbitraje");
+        std::fs::create_dir_all(&base).unwrap();
+        std::fs::write(
+            base.join("Resumen de Transcripción.md"),
+            "La cláusula arbitral y el laudo.",
+        )
+        .unwrap();
+        let c = ctx(dir.path());
+        // Part of a folder's name finds it.
+        let r = exec(&c, "find_by_name", &json!({"name": "comercial"}))
+            .await
+            .unwrap();
+        assert!(r
+            .text
+            .contains("Universidad/Elementos de Derecho Comercial"));
+        // A folder by its name, and a search inside it without accents.
+        let r = exec(&c, "list_pages", &json!({"folder": "derecho comercial"}))
+            .await
+            .unwrap();
+        assert!(r.text.contains("Resumen de Transcripción"));
+        let r = exec(
+            &c,
+            "search_pages",
+            &json!({"query": "clausula arbitral", "folder": "Derecho Comercial"}),
+        )
+        .await
+        .unwrap();
+        assert!(r.text.contains("Resumen de Transcripción"), "{}", r.text);
+        // A title written without accents opens the page.
+        let r = exec(
+            &c,
+            "read_page",
+            &json!({"path": "resumen de transcripcion"}),
+        )
+        .await
+        .unwrap();
+        assert!(r.text.contains("laudo"));
     }
 
     #[tokio::test]

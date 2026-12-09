@@ -79,7 +79,13 @@ async fn models_at(base: &str, key: &str) -> Option<Vec<String>> {
             })
             .filter(|id| chat_like(id))
             .map(|s| s.to_string())
-            .collect(),
+            .fold(Vec::<String>::new(), |mut acc, id| {
+                // A router can list a model twice (`data` and an alias): once is enough.
+                if !acc.contains(&id) {
+                    acc.push(id);
+                }
+                acc
+            }),
     )
 }
 
@@ -192,6 +198,29 @@ fn display_name(path: &Path) -> String {
     }
 }
 
+/// One key for "the same model", however it is named: `ggml-org/gemma-3-4b-it-GGUF:Q4_K_M` (a
+/// server's id after `-hf`), `gemma-3-4b-it-Q4_K_M.gguf` (the Llama app) and the file
+/// `ggml-org_gemma-3-4b-it-GGUF_gemma-3-4b-it-Q4_K_M.gguf` all give `gemma-3-4b-it-q4_k_m`.
+pub fn model_key(id: &str) -> String {
+    let l = id.trim().to_lowercase().replace('\\', "/");
+    let l = l.rsplit('/').next().unwrap_or(&l).to_string();
+    let l = l.strip_suffix(".gguf").unwrap_or(&l).to_string();
+    let l = l
+        .split_once("-00001-of-")
+        .map(|(a, _)| a.to_string())
+        .unwrap_or(l);
+    // llama.cpp's cache: `org_Repo-GGUF_file` → `file`.
+    let l = match l.rsplit_once("-gguf_") {
+        Some((_, f)) if !f.is_empty() => f.to_string(),
+        _ => l,
+    };
+    let l = l
+        .replace("-gguf:", "-")
+        .replace("-gguf", "")
+        .replace(':', "-");
+    l.trim_matches('-').to_string()
+}
+
 fn is_model_file(name: &str) -> bool {
     let l = name.to_lowercase();
     if !l.ends_with(".gguf") || l.starts_with("mmproj") || !chat_like(&l) {
@@ -207,6 +236,10 @@ fn is_model_file(name: &str) -> bool {
 /// Every chat model file in the folders above (largest folders are walked only a few levels deep).
 pub fn model_files(s: &Settings) -> Vec<ModelFile> {
     let mut out: Vec<ModelFile> = vec![];
+    // Real paths seen, and (name, size) seen: the same model is often in two folders (the Llama
+    // app's and llama.cpp's cache, or a copy in the user's folder) and must be offered once.
+    let mut seen_real: std::collections::HashSet<PathBuf> = Default::default();
+    let mut seen_named: std::collections::HashSet<(String, u64)> = Default::default();
     for dir in model_dirs(s) {
         if !dir.is_dir() {
             continue;
@@ -228,15 +261,15 @@ pub fn model_files(s: &Settings) -> Vec<ModelFile> {
             }
             let path = e.path().to_path_buf();
             let real = std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
-            if out
-                .iter()
-                .any(|m| std::fs::canonicalize(&m.path).unwrap_or_else(|_| m.path.clone()) == real)
-            {
+            if !seen_real.insert(real.clone()) {
                 continue;
             }
             let size = std::fs::metadata(&real).map(|m| m.len()).unwrap_or(0);
             // Half-downloaded files are tiny or still have a temporary name.
             if size < 1_000_000 {
+                continue;
+            }
+            if !seen_named.insert((model_key(&name), size)) {
                 continue;
             }
             let mmproj = path.parent().and_then(|d| {
@@ -292,6 +325,17 @@ mod tests {
             "big-model"
         );
         assert!(chat_like("qwen3-4b"));
+        let k = "gemma-3-4b-it-q4_k_m";
+        assert_eq!(model_key("ggml-org/gemma-3-4b-it-GGUF:Q4_K_M"), k);
+        assert_eq!(model_key("gemma-3-4b-it-Q4_K_M.gguf"), k);
+        assert_eq!(
+            model_key("ggml-org_gemma-3-4b-it-GGUF_gemma-3-4b-it-Q4_K_M.gguf"),
+            k
+        );
+        assert_eq!(
+            model_key("/m/models--o--x/snapshots/a/gemma-3-4b-it-Q4_K_M.gguf"),
+            k
+        );
         assert!(!chat_like("text-embedding-nomic"));
     }
 
@@ -303,6 +347,10 @@ mod tests {
         std::fs::write(sub.join("Thing-Q4_K_M.gguf"), vec![0u8; 1_100_000]).unwrap();
         std::fs::write(sub.join("mmproj-Thing-f16.gguf"), vec![0u8; 1_100_000]).unwrap();
         std::fs::write(sub.join("tiny.gguf"), b"x").unwrap();
+        // The same model copied into another folder is offered once.
+        let copy = d.path().join("copies");
+        std::fs::create_dir_all(&copy).unwrap();
+        std::fs::write(copy.join("Thing-Q4_K_M.gguf"), vec![0u8; 1_100_000]).unwrap();
         let mut s = Settings::default();
         s.ai.llamacpp_models = d.path().to_string_lossy().into_owned();
         let files: Vec<ModelFile> = model_files(&s)

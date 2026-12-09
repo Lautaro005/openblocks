@@ -2,6 +2,56 @@
 
 All notable changes to OpenBlocks. Dates are YYYY-MM-DD.
 
+## [0.1.7] — 2026-12-09
+
+### New
+- **Fonts from Google Fonts.** Settings → Appearance → Font → *Other…* now takes a Google Fonts link (the font's page
+  on fonts.google.com, a `fonts.googleapis.com/css2?…` link, the `<link>` or `@import` it gives you) or just a name like
+  `Inter`. OpenBlocks downloads the font **once** into `~/.openblocks/fonts`, serves it from the app itself and lists it
+  with an *Aa* preview, ready to pick. It works offline and Google isn't contacted again when the app opens. Remove a
+  font with its ×. A font already installed on your computer can still be used by its name.
+- **Autocompact in the AI chat.** Long conversations no longer get cut silently. When a conversation outgrows what the
+  model can read at once, OpenBlocks summarizes the earlier messages with the same model and keeps going. A short note
+  above the reply says so in plain words. A small ring next to the model shows how full the context is (hover for the
+  numbers). A message that wouldn't fit even alone isn't sent: you're told how big it is, how much the model can read,
+  and what to do (shorten it, split it, attach less, or pick a model with more context).
+- **The agents find folders and files by name.** A new `find_by_name` tool finds folders, pages and files from part of
+  their name, ignoring accents and case: "comercial" finds *Elementos de Derecho Comercial*. `search_pages` can search
+  inside one folder (`folder`, its name is enough). `list_pages` and `read_page` accept a folder or page name written
+  without accents or with other capitals.
+
+### Improved
+- **Searching the vault from the chat, especially with local models.** Searches ignore accents ("transcripcion"
+  finds *Transcripción*), drop filler words ("buscá la carpeta de…"), and a page that has only some of the words still
+  shows up, ranked lower, instead of "nothing found". When nothing matches the text, the agent is told which folders or
+  files have those words in their name. With local models (Ollama, LM Studio, llama.cpp), OpenBlocks also looks up what
+  your message points to before the model starts and hands it the matching folders and pages, because small models
+  often don't search on their own. The instructions tell every model to use `find_by_name` before saying something
+  isn't there.
+- **Ollama runs with a real context.** Ollama starts models with a few thousand tokens unless told otherwise and
+  silently drops what doesn't fit — the instructions and the tools first, which is why local models "forgot" how to
+  search. OpenBlocks now asks for up to 16k tokens (or the model's maximum, if smaller). For llama.cpp and LM Studio it
+  reads the server's window, and the open page and attachments take less room on small models.
+- **A tidier chat input.** One quiet row under the text: a **+** button with *Attach files* and the Web, brain and
+  Lumina switches; the tools you turned on as small icons (click to turn one off); and the context ring, the model and
+  Send on the right. Nothing wraps or squeezes in a narrow panel, and long page names in the context chips are cut
+  with "…" instead of hiding their ×.
+- **Home: recently edited pages.** The folder of each page is now a folder icon; hover it to see the full location in
+  a floating label, so long paths no longer crowd the titles.
+
+### Fixed
+- **llama.cpp models appeared twice** in the model picker and in Settings → AI → *Show in the picker*. The same model
+  could come from the server (named like `org/Model-GGUF:Q4_K_M`) and from its file on disk (`Model-Q4_K_M.gguf`), from
+  two folders (the Llama app's and llama.cpp's cache, or a copy in your own folder), or be listed twice by a router.
+  Now each model shows once.
+
+### Security
+- Imported fonts keep the app's Content-Security-Policy as it was (`font-src 'self'`): the stylesheet and the `.woff2`
+  files are downloaded by the app from `fonts.googleapis.com` / `fonts.gstatic.com` only (no redirects followed, at most
+  48 files of 4 MB), stored under `~/.openblocks/fonts` and served by the local server. Font names are checked to be
+  plain names (no quotes or symbols that could break the CSS), and the file route only serves the numbered files it
+  wrote (no paths).
+
 ## [0.1.6] — 2026-12-07
 
 ### New

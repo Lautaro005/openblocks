@@ -44,12 +44,14 @@ type Msg = {
   error?: string;
   context?: string[];
   files?: { id: string; name: string }[];
+  notice?: string;
 };
 
 type Attached = { id?: string; name: string; size: number; readable?: boolean; uploading?: boolean; error?: string };
 
 const TOOL_LABEL: Record<string, string> = {
   search_pages: "Buscó en el vault",
+  find_by_name: "Buscó por nombre",
   read_page: "Leyó una página",
   list_pages: "Miró las carpetas",
   backlinks: "Miró los enlaces",
@@ -97,6 +99,9 @@ export function AiPanel() {
   const [history, setHistory] = useState<any[] | null>(null);
   const [family, setFamily] = useState<any>(null);
   const [mention, setMention] = useState<{ q: string; items: any[]; i: number } | null>(null);
+  const [usage, setUsage] = useState<{ used: number; window: number } | null>(null);
+  const [toolsMenu, setToolsMenu] = useState(false);
+  const toolsRef = useRef<HTMLDivElement>(null);
   const scroll = useRef<HTMLDivElement>(null);
   const ta = useRef<HTMLTextAreaElement>(null);
   const model = st.settings?.ai?.model ?? "";
@@ -132,6 +137,13 @@ export function AiPanel() {
   useEffect(() => {
     localStorage.setItem("ob-pills", JSON.stringify(pills));
   }, [pills]);
+
+  useEffect(() => {
+    if (!toolsMenu) return;
+    const h = (e: MouseEvent) => !toolsRef.current?.contains(e.target as any) && setToolsMenu(false);
+    document.addEventListener("mousedown", h);
+    return () => document.removeEventListener("mousedown", h);
+  }, [toolsMenu]);
 
   const current = st.models.find((m) => m.id === model);
   const isAgent = model.startsWith("opencue:");
@@ -202,6 +214,8 @@ export function AiPanel() {
             if (r.kind === "page" && ev.edit.action === "move" && ev.edit.from === r.path) s.go({ kind: "page", path: ev.edit.path });
             if (r.kind === "page" && ev.edit.action === "delete" && ev.edit.path === r.path) s.go({ kind: "home" });
           }
+          if (ev.kind === "notice") patch((m) => ({ ...m, notice: ev.text }));
+          if (ev.kind === "usage") setUsage({ used: ev.used, window: ev.window });
           if (ev.kind === "error") patch((m) => ({ ...m, error: ev.text }));
         },
       );
@@ -219,6 +233,7 @@ export function AiPanel() {
     setChatId(null);
     setMsgs([]);
     setHistory(null);
+    setUsage(null);
   };
 
   const openChat = async (id: string) => {
@@ -226,6 +241,7 @@ export function AiPanel() {
     setChatId(c.id);
     setMsgs(c.messages);
     setHistory(null);
+    setUsage(c.ctx_window ? { used: c.ctx_used, window: c.ctx_window } : null);
   };
 
   const onKey = (e: React.KeyboardEvent) => {
@@ -371,13 +387,13 @@ export function AiPanel() {
         <div className="composer-ctx">
           {pagePath && (
             <button className={`ctx-chip ${usePage ? "on" : "off"}`} onClick={() => setUsePage(!usePage)} title={t("Mandar la página abierta como contexto")}>
-              <FileText size={13} /> {stem(pagePath)}
+              <FileText size={13} /> <span className="ctx-chip-label">{stem(pagePath)}</span>
               {usePage ? <X size={11} /> : <Plus size={11} />}
             </button>
           )}
           {mentions.map((m) => (
             <button key={m} className="ctx-chip on" onClick={() => setMentions(mentions.filter((x) => x !== m))}>
-              <At size={13} /> {stem(m)} <X size={11} />
+              <At size={13} /> <span className="ctx-chip-label">{stem(m)}</span> <X size={11} />
             </button>
           ))}
           {files.map((f, i) => (
@@ -387,7 +403,7 @@ export function AiPanel() {
               title={f.error ?? (f.readable === false ? t("No tiene texto legible (imagen o escaneo)") : f.name)}
               onClick={() => setFiles(files.filter((x) => x !== f))}
             >
-              {f.uploading ? <span className="spin" /> : <Paperclip size={13} />} {f.name}
+              {f.uploading ? <span className="spin" /> : <Paperclip size={13} />} <span className="ctx-chip-label">{f.name}</span>
               {f.readable === false && <WarningCircle size={12} />} <X size={11} />
             </button>
           ))}
@@ -396,14 +412,63 @@ export function AiPanel() {
           ref={ta}
           rows={1}
           value={text}
-          placeholder={isAgent ? t("Escribile a {a}…", { a: current?.name ?? "" }) : t("Preguntá, pedí que escriba u ordene tus notas… (@ para sumar páginas)")}
+          placeholder={isAgent ? t("Escribile a {a}…", { a: current?.name ?? "" }) : t("Preguntá o pedí algo… (@ suma páginas)")}
           onChange={(e) => onInput(e.target.value)}
           onKeyDown={onKey}
         />
         <div className="composer-bar">
-          <button className="btn-icon sm" title={t("Adjuntar archivos (PDF, Word, Excel, texto…)")} onClick={() => fileInput.current?.click()}>
-            <Paperclip size={16} />
-          </button>
+          <div className="composer-tools" ref={toolsRef}>
+            <button
+              className={`btn-icon sm ${toolsMenu ? "active" : ""}`}
+              title={t("Adjuntar y herramientas")}
+              onClick={() => setToolsMenu(!toolsMenu)}
+            >
+              <Plus size={16} />
+            </button>
+            {toolsMenu && (
+              <div className="tools-menu">
+                <button
+                  className="tools-menu-item"
+                  onClick={() => {
+                    setToolsMenu(false);
+                    fileInput.current?.click();
+                  }}
+                >
+                  <Paperclip size={15} /> <span>{t("Adjuntar archivos…")}</span>
+                </button>
+                <div className="tools-menu-sep">{t("Herramientas")}</div>
+                {(
+                  [
+                    ["web", <Globe size={15} key="i" />, t("Web"), t("Buscar en la web"), true],
+                    ["brain", <Brand name="brain" size={15} key="i" />, "brain", t("Buscar en brain, tu memoria"), familyOn("brain")],
+                    ["lumina", <Brand name="lumina" size={15} key="i" />, "Lumina", t("Buscar en tus reuniones de Lumina"), familyOn("lumina")],
+                  ] as [string, React.ReactNode, string, string, boolean][]
+                )
+                  .filter((x) => x[4])
+                  .map(([id, icon, label, hint]) => (
+                    <button key={id} className="tools-menu-item" onClick={() => togglePill(id)} title={hint}>
+                      {icon} <span>{label}</span>
+                      <span className={`tm-switch ${pills.includes(id) ? "on" : ""}`} />
+                    </button>
+                  ))}
+              </div>
+            )}
+            {pills.includes("web") && (
+              <button className="pill-mini" onClick={() => togglePill("web")} title={t("Web activada: tocá para apagarla")}>
+                <Globe size={13} />
+              </button>
+            )}
+            {pills.includes("brain") && familyOn("brain") && (
+              <button className="pill-mini" onClick={() => togglePill("brain")} title={t("brain activado: tocá para apagarlo")}>
+                <Brand name="brain" size={13} />
+              </button>
+            )}
+            {pills.includes("lumina") && familyOn("lumina") && (
+              <button className="pill-mini" onClick={() => togglePill("lumina")} title={t("Lumina activado: tocá para apagarlo")}>
+                <Brand name="lumina" size={13} />
+              </button>
+            )}
+          </div>
           <input
             ref={fileInput}
             type="file"
@@ -415,37 +480,45 @@ export function AiPanel() {
               if (list.length) attach(list);
             }}
           />
-          <ModelPicker value={model} models={st.models} onChange={(id) => st.saveSettings({ ai: { model: id } })} />
-          {(
-            <>
-              <button className={`pill ${pills.includes("web") ? "on" : ""}`} onClick={() => togglePill("web")} title={t("Buscar en la web")}>
-                <Globe size={14} /> {t("Web")}
-              </button>
-              {familyOn("brain") && (
-                <button className={`pill ${pills.includes("brain") ? "on" : ""}`} onClick={() => togglePill("brain")} title={t("Buscar en brain, tu memoria")}>
-                  <Brand name="brain" size={14} /> brain
-                </button>
-              )}
-              {familyOn("lumina") && (
-                <button className={`pill ${pills.includes("lumina") ? "on" : ""}`} onClick={() => togglePill("lumina")} title={t("Buscar en tus reuniones de Lumina")}>
-                  <Brand name="lumina" size={14} /> Lumina
-                </button>
-              )}
-            </>
-          )}
           <div className="push" />
+          {usage && <ContextMeter used={usage.used} window={usage.window} />}
+          <ModelPicker value={model} models={st.models} align="right" onChange={(id) => st.saveSettings({ ai: { model: id } })} />
           {busy ? (
             <button className="send stop" onClick={stop} title={t("Detener")}>
-              <Stop size={15} weight="fill" />
+              <Stop size={14} weight="fill" />
             </button>
           ) : (
             <button className="send" onClick={() => send()} disabled={!text.trim() && !files.some((f) => f.id)} title={t("Enviar")}>
-              <ArrowUp size={16} weight="bold" />
+              <ArrowUp size={15} weight="bold" />
             </button>
           )}
         </div>
       </div>
     </aside>
+  );
+}
+
+/** How full the model's context is. When it fills up, the earlier messages get summarized. */
+function ContextMeter({ used, window }: { used: number; window: number }) {
+  const pct = Math.max(0, Math.min(1, used / Math.max(1, window)));
+  const r = 6.5;
+  const c = 2 * Math.PI * r;
+  const k = (n: number) => (n >= 10000 ? Math.round(n / 1000) + "k" : (n / 1000).toFixed(1) + "k");
+  const level = pct > 0.85 ? "high" : pct > 0.6 ? "mid" : "low";
+  return (
+    <span
+      className={`ctx-meter ${level}`}
+      title={t("Contexto usado: {u} de {w} tokens ({p}%). Cuando se llena, resumo los mensajes anteriores para seguir.", {
+        u: k(used),
+        w: k(window),
+        p: Math.round(pct * 100),
+      })}
+    >
+      <svg width="16" height="16" viewBox="0 0 16 16">
+        <circle cx="8" cy="8" r={r} className="ctx-meter-track" />
+        <circle cx="8" cy="8" r={r} className="ctx-meter-fill" strokeDasharray={`${c * pct} ${c}`} transform="rotate(-90 8 8)" />
+      </svg>
+    </span>
   );
 }
 
@@ -520,6 +593,11 @@ function Message({ m, last, busy, onRetry }: { m: Msg; last: boolean; busy: bool
         <Brand name={providerOf(m.model ?? "")} size={13} />
         <span>{modelName(m.model ?? "")}</span>
       </div>
+      {m.notice && (
+        <div className="msg-notice">
+          <ArrowsClockwise size={13} /> <span>{m.notice}</span>
+        </div>
+      )}
       {m.thinking && (
         <button className="thinking" onClick={() => setThink(!think)}>
           {think ? <CaretDown size={12} /> : <CaretRight size={12} />} {working && !m.text ? t("Pensando…") : t("Razonamiento")}
@@ -691,7 +769,19 @@ function modelName(id: string) {
   return id.replace(":", " · ") || t("Modelo");
 }
 
-export function ModelPicker({ value, models, onChange, wide }: { value: string; models: Model[]; onChange: (id: string) => void; wide?: boolean }) {
+export function ModelPicker({
+  value,
+  models,
+  onChange,
+  wide,
+  align,
+}: {
+  value: string;
+  models: Model[];
+  onChange: (id: string) => void;
+  wide?: boolean;
+  align?: "right";
+}) {
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState("");
   const ref = useRef<HTMLDivElement>(null);
@@ -714,7 +804,7 @@ export function ModelPicker({ value, models, onChange, wide }: { value: string; 
     return [...g.entries()];
   }, [models, q, hidden, value]);
   return (
-    <div className={`model-picker ${wide ? "wide" : ""}`} ref={ref}>
+    <div className={`model-picker ${wide ? "wide" : ""} ${align === "right" ? "right" : ""}`} ref={ref}>
       <button className="model-btn" onClick={() => setOpen(!open)}>
         {cur ? <Brand name={cur.provider} size={14} /> : <Sparkle size={14} />}
         <span>{cur ? cur.name : value ? value.split(":").slice(1).join(":") || value : t("Elegir modelo")}</span>

@@ -66,12 +66,12 @@ anyway".
 | **Databases** | Any folder as a table or a board: pages are rows, properties are editable columns, stored in each page's frontmatter. |
 | **Links and graph** | Backlinks, unlinked mentions, a force-directed graph, tag pages. Renaming or moving a page rewrites every link to it. |
 | **History and trash** | A version every ten minutes of editing and before every AI change, restorable in a click. Deleted items go to a trash inside the vault. |
-| **AI with agents** | A chat whose agents search, read, create, edit, move, rename and delete pages and folders — each change with an Undo card. Attach files (PDF, Word, Excel, images…). `⌘.` writes with AI on the current line. Context from the open page and `@` mentions; Web, brain and Lumina search. |
+| **AI with agents** | A chat whose agents search, read, create, edit, move, rename and delete pages and folders — each change with an Undo card. Attach files (PDF, Word, Excel, images…). `⌘.` writes with AI on the current line. Context from the open page and `@` mentions; Web, brain and Lumina search. Agents find folders and files by part of their name, ignoring accents, and long chats are summarized automatically to fit the model (autocompact), with a context meter. |
 | **Your models** | Ollama, LM Studio and llama.cpp (local), Claude Code and Codex (your login), Anthropic, OpenAI-compatible APIs and OpenRouter (your key), your OpenCue agents, and Gemma 4 running on your computer. No accounts, no servers of ours. |
 | **llama.cpp** | The models of the **Llama** app (from the llama.cpp team) or any `llama-server` show up in the model picker as soon as it is open (`127.0.0.1:9931`, then `:8080`, or your address). Even closed, the GGUF files it downloaded — llama.cpp's cache, the Hugging Face cache or a folder you pick — are offered and run with OpenBlocks' own llama.cpp, with their vision file when there is one. |
 | **Local vision** | Gemma 4 reads the text of images and scanned PDFs; EmbeddingGemma 2 finds images in the vault by what they show. Both run with llama.cpp — from Lumina when it is installed, so nothing is downloaded twice. |
 | **MCP** | `openblocks mcp` gives Claude Code, Codex, Cursor and AI WorkStudio the same tools, for one vault or all of them — and, through a Cloudflare tunnel with a secret token, to agents in the cloud. |
-| **Appearance** | Settings → Appearance: light or dark, four palettes (warm, neutral, sepia, high contrast), any accent color, fonts for text, headings and interface (or any font you have installed), text size, line spacing, page width and the size of the whole interface (`⌘+`/`⌘−`). |
+| **Appearance** | Settings → Appearance: light or dark, four palettes (warm, neutral, sepia, high contrast), any accent color, fonts for text, headings and interface (any font from Google Fonts by pasting its link, kept offline, or any font you have installed), text size, line spacing, page width and the size of the whole interface (`⌘+`/`⌘−`). |
 | **Everything else** | Tabs (optional, Settings → General), `⌘K` search and commands, favorites, Spanish and English, print to PDF, export to Markdown/HTML. |
 
 ## The AI WorkStudio family
@@ -107,7 +107,7 @@ codex mcp add openblocks -- openblocks mcp
 { "mcpServers": { "openblocks": { "command": "openblocks", "args": ["mcp"] } } }
 ```
 
-Tools: `search_pages`, `read_page`, `list_pages`, `backlinks`, `find_images` (with EmbeddingGemma 2), `create_page`,
+Tools: `search_pages`, `find_by_name`, `read_page`, `list_pages`, `backlinks`, `find_images` (with EmbeddingGemma 2), `create_page`,
 `edit_page`, `set_property`, `create_folder`, `move`, `delete`, and with `--with web,brain,lumina` also `web_search`,
 `web_fetch`, `brain_search`, `brain_skills`, `brain_read`, `lumina_search`.
 

@@ -254,7 +254,7 @@ pub async fn openai_plain(
     openai(run, &none_ctx(), base, key, model, sys, history).await
 }
 
-fn none_ctx() -> Ctx {
+pub(super) fn none_ctx() -> Ctx {
     Ctx {
         vault: Arc::new(empty_vault_ctx()),
         settings: Default::default(),
@@ -289,8 +289,12 @@ pub async fn ollama(
         .map(|d| json!({"type": "function", "function": d}))
         .collect();
     let mut use_tools = !defs.is_empty();
+    // Ollama starts a model with a small context unless told otherwise, and silently cuts what
+    // doesn't fit — the instructions and the tools first. Ask for what the model can take.
+    let num_ctx = super::context::ollama_ctx(base, model).await;
     for _ in 0..MAX_STEPS {
-        let mut body = json!({"model": model, "messages": messages, "stream": true});
+        let mut body = json!({"model": model, "messages": messages, "stream": true,
+                              "options": {"num_ctx": num_ctx}});
         if use_tools {
             body["tools"] = json!(defs);
         }

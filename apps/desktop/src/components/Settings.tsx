@@ -29,14 +29,14 @@ import {
   PaintBrush,
   Minus,
 } from "@phosphor-icons/react";
-import { api, type ImportStatus } from "../lib/api";
+import { api, type Font, type ImportStatus } from "../lib/api";
 import { isMac, mod, useStore } from "../lib/store";
 import { t } from "../lib/i18n";
 import { Brand } from "./Brand";
 import { ModelPicker } from "./AiPanel";
 import { Logo } from "./Logo";
 import { DEFAULT_AI_KEY, comboFromEvent, showCombo } from "../lib/keys";
-import { ACCENTS, DEFAULT_APPEARANCE, appearanceOf, nextZoom, type Appearance } from "../lib/appearance";
+import { ACCENTS, DEFAULT_APPEARANCE, appearanceOf, loadImportedFonts, nextZoom, type Appearance } from "../lib/appearance";
 
 const TABS: [string, string, any][] = [
   ["general", "General", GearSix],
@@ -124,12 +124,110 @@ const PALETTES: [string, string, string[]][] = [
   ["contrast", "Alto contraste", ["#ffffff", "#ebebeb", "#000000", "#c2410c"]],
 ];
 
+/** "Other…" font: fonts imported from Google Fonts (downloaded once, kept on this computer),
+ *  plus any font installed on the system by name. */
+function FontPicker({ current, onPick }: { current: string; onPick: (family: string) => void }) {
+  const [fonts, setFonts] = useState<Font[]>([]);
+  const [input, setInput] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const reload = () => api.fonts().then(setFonts).catch(() => {});
+  useEffect(() => {
+    reload();
+  }, []);
+  const imported = fonts.some((f) => f.family === current);
+  const doImport = async () => {
+    const v = input.trim();
+    if (!v || busy) return;
+    setBusy(true);
+    setErr("");
+    try {
+      const f = await api.importFont(v);
+      loadImportedFonts(true);
+      await reload();
+      setInput("");
+      onPick(f.family);
+    } catch (e: any) {
+      setErr(String(e?.message || e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const remove = async (f: Font) => {
+    await api.removeFont(f.slug).catch(() => {});
+    loadImportedFonts(true);
+    await reload();
+    if (current === f.family) onPick("");
+  };
+  const looksLikeName = input.trim() && !/https?:|[<>@]/.test(input);
+  return (
+    <div className="font-picker">
+      {(fonts.length > 0 || (current && !imported)) && (
+        <div className="font-list">
+          {fonts.map((f) => (
+            <div key={f.slug} className={`font-opt ${current === f.family ? "on" : ""}`}>
+              <button className="font-opt-main" onClick={() => onPick(f.family)} style={{ fontFamily: `"${f.family}", var(--font)` }}>
+                <span className="font-opt-sample">Aa</span>
+                <span className="font-opt-name">{f.family}</span>
+              </button>
+              <button className="font-opt-x" title={t("Quitar")} onClick={() => remove(f)}>
+                <X size={12} />
+              </button>
+            </div>
+          ))}
+          {current && !imported && (
+            <div className="font-opt on">
+              <span className="font-opt-main" style={{ fontFamily: `"${current}", var(--font)` }}>
+                <span className="font-opt-sample">Aa</span>
+                <span className="font-opt-name">
+                  {current} <span className="muted">· {t("instalada")}</span>
+                </span>
+              </span>
+            </div>
+          )}
+        </div>
+      )}
+      <div className="font-add">
+        <input
+          className="input sm"
+          placeholder={t("Link de Google Fonts o nombre, p. ej. Inter")}
+          value={input}
+          onChange={(e) => {
+            setInput(e.target.value);
+            setErr("");
+          }}
+          onKeyDown={(e) => e.key === "Enter" && doImport()}
+          spellCheck={false}
+        />
+        <button className="btn sm primary" disabled={!input.trim() || busy} onClick={doImport}>
+          {busy ? t("Importando…") : t("Importar")}
+        </button>
+      </div>
+      {err && (
+        <p className="font-err">
+          {err}
+          {looksLikeName && (
+            <>
+              {" "}
+              <button className="link-btn" onClick={() => (onPick(input.trim().replace(/["\\;{}<>]/g, "")), setInput(""), setErr(""))}>
+                {t("Usarla como letra instalada")}
+              </button>
+            </>
+          )}
+        </p>
+      )}
+      <p className="font-hint">
+        {t("Abrí la letra en fonts.google.com y pegá el link de la página. Se descarga una vez y queda guardada en tu computadora; funciona sin internet.")}
+      </p>
+    </div>
+  );
+}
+
 function Look() {
   const st = useStore();
   const s = st.settings;
   const a = appearanceOf(s);
   const set = (patch: Partial<Appearance>) => st.saveSettings({ appearance: patch });
-  const [custom, setCustom] = useState(a.customFont);
   const dark = document.documentElement.dataset.theme === "dark";
   return (
     <section>
@@ -180,16 +278,7 @@ function Look() {
             options={[["sans", "Source Sans"], ["system", t("Sistema")], ["serif", "Serif"], ["mono", "Mono"], ["custom", t("Otra…")]]}
             onChange={(v) => set({ textFont: v as Appearance["textFont"] })}
           />
-          {a.textFont === "custom" && (
-            <input
-              className="input sm"
-              placeholder={t("Nombre de una letra instalada, p. ej. Inter")}
-              value={custom}
-              onChange={(e) => setCustom(e.target.value)}
-              onBlur={() => set({ customFont: custom.trim() })}
-              onKeyDown={(e) => e.key === "Enter" && set({ customFont: custom.trim() })}
-            />
-          )}
+          {a.textFont === "custom" && <FontPicker current={a.customFont} onPick={(f) => set({ customFont: f })} />}
         </div>
       </Row>
       <Row label={t("Títulos")}>
@@ -746,19 +835,22 @@ function AiTab() {
       </div>
       <h4 className="set-sub">{t("Mostrar en el selector")}</h4>
       <div className="model-toggles">
-        {st.models.map((m) => {
-          const hidden = (ai.hidden_models ?? []).includes(m.id);
-          return (
-            <label key={m.id} className="model-toggle">
-              <input
-                type="checkbox"
-                checked={!hidden}
-                onChange={() => save({ hidden_models: hidden ? ai.hidden_models.filter((x: string) => x !== m.id) : [...(ai.hidden_models ?? []), m.id] })}
-              />
-              <Brand name={m.provider} size={13} /> <span>{m.name}</span> <span className="muted xs">{m.provider}</span>
-            </label>
-          );
-        })}
+        {st.models
+          .filter((m, i, all) => all.findIndex((x) => x.id === m.id) === i)
+          .map((m) => {
+            const hidden = (ai.hidden_models ?? []).includes(m.id);
+            return (
+              <label key={m.id} className="model-toggle">
+                <input
+                  type="checkbox"
+                  checked={!hidden}
+                  onChange={() => save({ hidden_models: hidden ? ai.hidden_models.filter((x: string) => x !== m.id) : [...(ai.hidden_models ?? []), m.id] })}
+                />
+                <Brand name={m.provider} size={13} /> <span>{m.name}</span>{" "}
+                <span className="muted xs">{m.id.startsWith("gguf:") ? `${m.provider} · ${t("archivo")}` : m.provider}</span>
+              </label>
+            );
+          })}
       </div>
     </section>
   );

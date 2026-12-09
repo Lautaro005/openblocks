@@ -9,6 +9,7 @@
 pub mod ai;
 pub mod artifact;
 pub mod family;
+pub mod fonts;
 pub mod http;
 pub mod import;
 pub mod llamacpp;
