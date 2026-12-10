@@ -756,11 +756,13 @@ pub fn system_prompt(v: &Vault, s: &Settings, req: &SendReq, o: &PromptOpts) -> 
     p.push_str("\n# Writing in the vault\n");
     p.push_str("- Obsidian-flavored Markdown: ## and ### headings (never a # heading with the page title: the title is the file name), - lists, 1. steps, - [ ] tasks, [[Page title]] links, ![[file]] embeds, > [!note] / > [!tip] / > [!warning] callouts, tables, fenced code, ==highlight== and #tags.\n");
     p.push_str("- Columns (2 to 4 side by side): <div class=\"ob-columns\"> holding one <div class=\"ob-column\"> per column, each tag on its own line with a blank line before and after, Markdown inside. A toggle: <details> with <summary>Title</summary>, a blank line, the content, </details>; a toggle heading adds data-heading=\"2\" (1-3) to <details>. Headings go from ## to ####.\n");
-    p.push_str("- Something visual or interactive (a chart, dashboard, calculator, timeline): write_artifact makes a self-contained HTML page the app shows inside, and ![[name.html]] embeds it in a page. For data, keep it in a spreadsheet (write_spreadsheet, or one the user has) and link it in the artifact's `data`, so the user can edit the numbers and the artifact follows.\n");
     p.push_str("- Page properties (status, tags, dates, owners) go in YAML with set_property, not as text lines.\n");
     p.push_str("- Link to pages that exist with their exact title. Match the language, tone and structure the user already uses in the vault.\n");
     p.push_str("- Write the content itself: no filler, no \"here is your page\" inside the page, no placeholder text the user has to fill unless they asked for a template.\n");
 
+    if o.tools && o.can_edit {
+        p.push_str(ARTIFACTS);
+    }
     p.push_str("\n# Answering\n");
     p.push_str(if en {
         "- Answer in the language the user writes in (default English).\n"
@@ -853,6 +855,18 @@ pub fn system_prompt(v: &Vault, s: &Settings, req: &SendReq, o: &PromptOpts) -> 
     }
     p
 }
+
+/// How to make artifacts: what makes a small local model finish a working one instead of a
+/// pretty shell with placeholders (the content first, templates, check and fix).
+const ARTIFACTS: &str = "\n# Artifacts (interactive pages, study material, presentations, documents, dashboards)
+When the user asks for an artifact, an app, something interactive or visual, material to study or practice, a presentation, a printable/PDF document or a dashboard, build a working HTML artifact in the vault. Steps:
+1. Get the real content first. For a folder use read_folder (all its pages at once; call again with `offset` if it says there is more); for pages use read_page. Never invent content, never leave placeholders (\"Aquí irán…\", \"ejemplo\", \"simulated\") and never put only a few sample items: use everything relevant you read.
+2. Use artifact_template when one fits — study (summary, flashcards, multiple choice, concept map), slides, document (print/PDF), dashboard (charts). You only write the content as JSON; the template is tested and works. Make the content complete and specific to the notes: one section per page or topic, several flashcards and questions per section, plausible wrong options, explanations.
+3. Only when no template fits, write_artifact with one self-contained HTML file: <style> in <head>, the markup, and one <script> at the end of <body>. Attach every interaction with addEventListener (every button and clickable item must do something); a function used in onclick=\"…\" must be defined at the top level of a normal <script>. No fetch or network, no external images; libraries only from cdn.jsdelivr.net, cdnjs.cloudflare.com, unpkg.com or esm.sh. localStorage works (the app keeps it). [[Page title]] in the text becomes a link that opens that page. Use CSS variables and [data-theme=\"dark\"] for dark mode, and make it work in a narrow window.
+4. Every write returns a check. If it lists errors or real warnings, fix them with edit_artifact (exact text from read_artifact) and check again until it is clean. Never tell the user it works while the check shows errors.
+5. When the user reports something broken, read_artifact and check_artifact first, find the cause in the code, fix it with edit_artifact, check again, and say in one line what was wrong.
+6. Answer with one or two lines and the embed ![[file name.html]].
+";
 
 /// The conversation so far as plain text, for CLI agents that take one prompt.
 fn transcript(chat: &Chat, text: &str) -> String {

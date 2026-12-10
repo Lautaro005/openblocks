@@ -4384,6 +4384,151 @@ body.resizing-side iframe {
   color: var(--ink);
 }
 
+/* settings → use with another AI (remote MCP by URL) */
+.rm-how {
+  margin: 4px 0 16px;
+}
+.rm-how button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.rm .fam-card {
+  margin-bottom: 12px;
+}
+.status.bad::before {
+  background: var(--bad);
+}
+.rm-url {
+  margin-top: 10px;
+}
+.rm-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin: 8px 0;
+}
+.rm-ok,
+.rm-warn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 13px;
+  margin: 8px 0;
+}
+.rm-ok {
+  color: var(--ok);
+}
+.rm-warn {
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--sunk);
+}
+.rm-warn > svg,
+.rm-warn > span > svg {
+  color: var(--bad);
+  flex: none;
+  vertical-align: -2px;
+}
+.rm-warn.col {
+  flex-direction: column;
+  align-items: flex-start;
+}
+.rm-ro {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 0 0;
+  margin-top: 10px;
+  border-top: 1px solid var(--line);
+}
+.rm-ro > svg {
+  flex: none;
+  color: var(--ink-3);
+}
+.rm-ro-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  font-size: 13px;
+}
+.rm-ro-text span {
+  color: var(--ink-3);
+  font-size: 12.5px;
+}
+.rm-modes {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  overflow: hidden;
+  margin-bottom: 10px;
+}
+.rm-mode {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 11px 14px;
+  cursor: pointer;
+  border-bottom: 1px solid var(--line);
+}
+.rm-mode:last-child {
+  border-bottom: 0;
+}
+.rm-mode.on {
+  background: var(--sunk);
+}
+.rm-mode input {
+  margin-top: 3px;
+  accent-color: var(--accent);
+}
+.rm-mode-text {
+  flex: 1;
+  min-width: 0;
+}
+.rm-mode-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-weight: 600;
+  font-size: 14px;
+}
+.rm-chip {
+  font-size: 11px;
+  font-weight: 550;
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  color: var(--ink-3);
+}
+.rm-chip.accent {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.rm-chip.bad {
+  border-color: var(--bad);
+  color: var(--bad);
+}
+.rm-use {
+  margin: 4px 0 12px;
+}
+.rm-log summary {
+  cursor: pointer;
+  font-size: 13px;
+}
+.rm-log pre {
+  font: 11.5px var(--mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 260px;
+  overflow: auto;
+  margin: 10px 0 0;
+}
+.fam-more {
+  margin-top: 14px;
+}
+
 /* settings → remote MCP and local models */
 .bad-text {
   color: var(--bad);
@@ -5216,6 +5361,42 @@ body.ob-side-drop .prosemirror-dropcursor-inline {
   padding: 6px 10px;
   border-bottom: 1px solid var(--line);
   flex-wrap: wrap;
+}
+.artifact-issues {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--line);
+  font-size: 13px;
+  background: var(--bg-2, var(--card));
+}
+.artifact-issues > svg {
+  flex: none;
+  margin-top: 2px;
+}
+.artifact-issues.bad > svg {
+  color: var(--bad);
+}
+.artifact-issues.warn > svg {
+  color: #c08a2c;
+}
+.artifact-issues.ok > svg {
+  color: var(--accent);
+}
+.artifact-issues-list {
+  flex: 1;
+  min-width: 0;
+}
+.artifact-issues-list ul {
+  margin: 4px 0 0;
+  padding-left: 18px;
+  color: var(--ink-2);
+  max-height: 120px;
+  overflow: auto;
+}
+.artifact-issues-list li {
+  overflow-wrap: anywhere;
 }
 .seg.sm button {
   height: 24px;

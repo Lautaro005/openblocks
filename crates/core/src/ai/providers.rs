@@ -15,7 +15,8 @@ use super::Run;
 use crate::util;
 use crate::vault::Vault;
 
-const MAX_STEPS: usize = 12;
+/// Tool rounds per answer. Artifacts need a few: read the folder, write, check, fix, check again.
+const MAX_STEPS: usize = 24;
 
 fn client() -> reqwest::Client {
     reqwest::Client::builder()

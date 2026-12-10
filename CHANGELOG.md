@@ -2,6 +2,50 @@
 
 All notable changes to OpenBlocks. Dates are YYYY-MM-DD.
 
+## [0.1.8] — 2026-12-10
+
+### New
+- **The AI makes artifacts that work, like a big model would.** Asking for "an artifact with everything in this folder
+  to study, with four modes" used to end in a page with empty modes, invented content and buttons that did nothing,
+  and the AI kept saying it was fixed. Now:
+  - `read_folder` reads every page and file of a folder in one go (in parts if it is big), so the artifact is built
+    from the real content, not a summary.
+  - `artifact_template` builds complete, tested artifacts from data: a **study guide** (review by topic, flipping
+    flashcards with "I know it / review" and saved progress, multiple choice with explanations and score, and a concept
+    map), **slides** (arrows, keyboard, print to PDF), a **document** (table of contents, tables, callouts, print to
+    PDF) and a **dashboard** (KPIs, bar/line/pie/donut charts, sortable table, linked spreadsheets). The model only
+    writes the content; answers can be given as an index, a letter or the text.
+  - `edit_artifact` fixes an artifact with small find/replace edits instead of rewriting it (which is where small
+    models lost parts), `read_artifact` reads its code with line numbers and `check_artifact` checks it.
+  - **Every artifact is checked when it is written**: JavaScript syntax errors (with the line), buttons and cards that
+    have no handler, `onclick` calling functions that don't exist, ids that aren't on the page, placeholder text
+    ("aquí irán…", "simulated", "TODO"), `[[links]]` to pages that don't exist, network calls the sandbox blocks and
+    more. With the app open, the artifact is also **opened in a hidden frame and clicked through**: runtime errors and
+    clicks that change nothing come back to the AI, which has to fix them before saying it's done.
+  - A new **Artifacts** section in the instructions (based on how Claude's artifacts prompt, LibreChat, Chaty and
+    llamacoder do it): read first, no placeholders, prefer a template, use the runtime, fix until the check is clean.
+    Agents get up to 24 tool steps per answer (was 12).
+- **Check for errors** and **Print** buttons on every artifact. The check shows the problems in a banner, and **Fix
+  with AI** sends them to the chat with the instructions to fix them.
+- **Artifacts can keep data.** `localStorage` works inside artifacts (it is saved per artifact in the vault's
+  `.openblocks/artifact-state`), so progress in flashcards or quizzes survives closing the app. `[[Page]]` text in an
+  artifact becomes a link that opens the page.
+
+### Improved
+- **Remote access by URL looks and works like brain's and AI WorkStudio's.** It moved to Settings → *Use with another
+  AI*, next to the MCP commands (*On this computer* / *By URL (cloud)*). Pick how it's published — **Tailscale
+  Funnel** (recommended), **ngrok**, **Cloudflare quick** or **Cloudflare named** — or *Only on this computer*; each
+  option says whether the tool is installed and how to get it. *Test the URL* checks the public URL end to end and says
+  what failed in plain words (DNS, timeout, tunnel down, old token…). It starts **read-only**, keeps the computer awake
+  while on, shows the tunnel log, and stops retrying on errors retrying can't fix (bad token, Funnel not enabled, with
+  an *Enable Funnel* button). OpenBlocks uses Funnel port `10000`, so it can run at the same time as brain (443) and
+  WorkStudio (8443).
+
+### Security
+- Tunnel secrets (ngrok authtoken, Cloudflare tunnel token) go to the tunnel by environment variable, never on the
+  command line, and are never returned by the API. The probe frame is sandboxed like any artifact (`allow-scripts`
+  only, no network).
+
 ## [0.1.7] — 2026-12-09
 
 ### New

@@ -1,0 +1,267 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>__OB_TITLE__</title>
+<style>
+__OB_BASE_CSS__
+.topbar{display:flex;gap:14px;align-items:flex-end;flex-wrap:wrap;margin-bottom:6px}
+.topbar .spacer{min-width:10px}
+.score{font-size:13px;color:var(--muted);text-align:right}
+.sec h2{display:flex;gap:8px;align-items:baseline;flex-wrap:wrap}
+.sec .src{font-size:12px;font-weight:500}
+.points{margin-top:8px;padding:10px 14px 4px 30px;background:var(--soft);border-radius:9px}
+.fc-wrap{perspective:1200px;margin:6px 0 14px}
+.fc{position:relative;min-height:230px;cursor:pointer;transform-style:preserve-3d;transition:transform .45s}
+.fc.flip{transform:rotateY(180deg)}
+.fc>div{position:absolute;inset:0;backface-visibility:hidden;-webkit-backface-visibility:hidden;display:flex;flex-direction:column;justify-content:center;align-items:center;text-align:center;padding:24px;border-radius:var(--radius);border:1px solid var(--line);background:var(--card);box-shadow:var(--shadow);overflow:auto}
+.fc .back{transform:rotateY(180deg);background:var(--soft)}
+.fc .front b{font-size:clamp(17px,2.6vw,22px);line-height:1.35}
+.fc .tag{position:absolute;top:10px;left:14px;font-size:12px;color:var(--muted)}
+.fc .hint{position:absolute;bottom:10px;font-size:12px;color:var(--muted)}
+.fc-nav{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.opt{display:block;width:100%;text-align:left;border:1px solid var(--line);background:var(--card);border-radius:10px;padding:11px 14px;margin:0 0 8px;font-weight:500}
+.opt:hover:not(:disabled){border-color:var(--accent)}
+.opt.ok{background:var(--good-bg);border-color:var(--good);color:var(--ink)}
+.opt.no{background:var(--bad-bg);border-color:var(--bad);color:var(--ink)}
+.opt:disabled{cursor:default}
+.fb{border-radius:10px;padding:10px 14px;margin:4px 0 12px}
+.fb.ok{background:var(--good-bg)}.fb.no{background:var(--bad-bg)}
+.q-head{display:flex;gap:10px;align-items:center;margin-bottom:10px;font-size:13px;color:var(--muted)}
+.q-head .bar{flex:1}
+.q-text{font-size:17px;font-weight:650;line-height:1.4;margin:0 0 14px}
+.result{text-align:center;padding:26px 10px}
+.result .big{font-size:42px;font-weight:750;line-height:1}
+.map{overflow-x:auto;padding:4px 2px 10px}
+.map ul{list-style:none;margin:0;padding:0 0 0 22px;position:relative}
+.map li{position:relative;margin:0;padding:6px 0 6px 18px}
+.map li::before{content:"";position:absolute;left:0;top:0;bottom:0;border-left:2px solid var(--line)}
+.map li:last-child::before{bottom:calc(100% - 22px)}
+.map li::after{content:"";position:absolute;left:0;top:22px;width:14px;border-top:2px solid var(--line)}
+.map>ul>li{padding-left:0}.map>ul>li::before,.map>ul>li::after{display:none}
+.node{display:inline-block;border:1px solid var(--line);background:var(--card);border-radius:9px;padding:5px 11px;font-weight:550;box-shadow:var(--shadow)}
+.node.root{background:var(--accent);color:var(--accent-ink);border-color:var(--accent);font-size:16px;padding:8px 14px}
+.node.lvl1{border-color:var(--accent);border-width:2px}
+.node.link{cursor:pointer;text-decoration:underline dotted}
+.node small{display:block;font-weight:400;color:var(--muted);font-size:12px;max-width:340px}
+.node.root small{color:inherit;opacity:.85}
+@media (max-width:560px){body{font-size:14px}.fc{min-height:200px}.map ul{padding-left:12px}}
+</style>
+</head>
+<body>
+<script type="application/json" id="ob-data">__OB_DATA__</script>
+<div class="topbar">
+  <div><h1 id="title"></h1><p class="sub" id="subtitle"></p></div>
+  <div class="spacer"></div>
+  <div class="score" id="score"></div>
+</div>
+<nav class="tabs" id="tabs"></nav>
+<div class="chips" id="topics"></div>
+<main id="view"></main>
+<script>
+__OB_BASE_JS__
+var KEY = "study:" + (DATA.title || "");
+var saved = store(KEY) || { known: {}, wrong: {}, best: null };
+var sections = (DATA.sections || []).filter(function (s) { return s && (s.title || s.summary); });
+var cards = (DATA.flashcards || []).filter(function (c) { return c && c.front && c.back; });
+var quiz = (DATA.quiz || []).filter(function (q) { return q && q.question && q.options && q.options.length > 1; });
+var map = DATA.map && (DATA.map.center || DATA.map.title) ? DATA.map : null;
+var topics = [];
+sections.forEach(function (s) { if (s.title && topics.indexOf(s.title) < 0) topics.push(s.title); });
+cards.concat(quiz).forEach(function (x) { if (x.topic && topics.indexOf(x.topic) < 0) topics.push(x.topic); });
+var topic = null, mode = null;
+var MODES = [
+  ["repaso", L("Repaso", "Review"), sections.length],
+  ["flashcards", L("Flashcards", "Flashcards"), cards.length],
+  ["quiz", L("Multiple choice", "Multiple choice"), quiz.length],
+  ["mapa", L("Mapa conceptual", "Concept map"), map ? 1 : 0]
+].filter(function (m) { return m[2]; });
+
+document.getElementById("title").textContent = DATA.title || L("Repaso", "Review");
+document.getElementById("subtitle").textContent = DATA.subtitle || "";
+document.title = DATA.title || document.title;
+
+function save() { store(KEY, saved); score(); }
+function score() {
+  var k = Object.keys(saved.known).filter(function (x) { return saved.known[x]; }).length;
+  var parts = [];
+  if (cards.length) parts.push(L("Flashcards: ", "Flashcards: ") + k + "/" + cards.length + L(" sabidas", " known"));
+  if (saved.best != null && quiz.length) parts.push(L("Mejor quiz: ", "Best quiz: ") + saved.best + "%");
+  document.getElementById("score").textContent = parts.join(" · ");
+}
+function inTopic(x) { return !topic || x.topic === topic || x.title === topic; }
+
+function tabs() {
+  var nav = document.getElementById("tabs");
+  nav.innerHTML = "";
+  MODES.forEach(function (m) {
+    var b = el('<button type="button">' + esc(m[1]) + "</button>");
+    if (m[0] === mode) b.className = "on";
+    b.addEventListener("click", function () { show(m[0]); });
+    nav.appendChild(b);
+  });
+  var box = document.getElementById("topics");
+  box.innerHTML = "";
+  if (topics.length > 1 && mode !== "mapa") {
+    [[null, L("Todos los temas", "All topics")]].concat(topics.map(function (t) { return [t, t]; })).forEach(function (t) {
+      var c = el('<button type="button" class="chip">' + esc(t[1]) + "</button>");
+      if (t[0] === topic) c.classList.add("on");
+      c.addEventListener("click", function () { topic = t[0]; show(mode); });
+      box.appendChild(c);
+    });
+  }
+}
+
+function show(m) {
+  mode = m || (MODES[0] && MODES[0][0]);
+  tabs();
+  var v = document.getElementById("view");
+  v.innerHTML = "";
+  if (!mode) { v.appendChild(el('<div class="empty">' + L("No hay contenido todavía.", "No content yet.") + "</div>")); return; }
+  ({ repaso: viewReview, flashcards: viewCards, quiz: viewQuiz, mapa: viewMap })[mode](v);
+}
+
+function viewReview(v) {
+  var list = sections.filter(inTopic);
+  var wrap = el('<div class="stack"></div>');
+  list.forEach(function (s) {
+    var c = el('<section class="card sec"></section>');
+    var h = el("<h2></h2>");
+    h.appendChild(document.createTextNode(s.title || ""));
+    if (s.source) {
+      var a = el('<a href="#" class="src">' + L("Abrir la página", "Open the page") + " →</a>");
+      a.addEventListener("click", function (e) { e.preventDefault(); openblocks.open(s.source); });
+      h.appendChild(a);
+    }
+    c.appendChild(h);
+    if (s.summary) c.appendChild(el("<div>" + md(s.summary) + "</div>"));
+    if (s.points && s.points.length) c.appendChild(el('<ul class="points">' + s.points.map(function (p) { return "<li>" + inline(p) + "</li>"; }).join("") + "</ul>"));
+    wrap.appendChild(c);
+  });
+  if (!list.length) wrap.appendChild(el('<div class="empty">' + L("No hay resumen de este tema.", "No summary for this topic.") + "</div>"));
+  v.appendChild(wrap);
+}
+
+var deck = [], at = 0, onlyUnknown = false;
+function viewCards(v) {
+  deck = cards.filter(inTopic).filter(function (c) { return !onlyUnknown || !saved.known[c.front]; });
+  at = Math.min(at, Math.max(0, deck.length - 1));
+  var box = el('<div></div>');
+  v.appendChild(box);
+  function draw() {
+    box.innerHTML = "";
+    var known = cards.filter(inTopic).filter(function (c) { return saved.known[c.front]; }).length;
+    var total = cards.filter(inTopic).length;
+    box.appendChild(el('<div class="q-head"><span>' + (deck.length ? at + 1 : 0) + " / " + deck.length + '</span><div class="bar"><i style="width:' + (total ? Math.round(known * 100 / total) : 0) + '%"></i></div><span>' + known + "/" + total + L(" sabidas", " known") + "</span></div>"));
+    if (!deck.length) {
+      box.appendChild(el('<div class="card empty">' + (onlyUnknown ? L("¡Ya sabés todas las de este tema!", "You know them all!") : L("No hay flashcards de este tema.", "No flashcards for this topic.")) + "</div>"));
+    } else {
+      var c = deck[at];
+      var w = el('<div class="fc-wrap"><div class="fc" tabindex="0"><div class="front"></div><div class="back"></div></div></div>');
+      var fc = w.firstChild;
+      fc.children[0].innerHTML = (c.topic ? '<span class="tag">' + esc(c.topic) + "</span>" : "") + "<b>" + inline(c.front) + '</b><span class="hint">' + L("Tocá para dar vuelta", "Click to flip") + "</span>";
+      fc.children[1].innerHTML = "<div>" + md(c.back) + "</div>";
+      fc.addEventListener("click", function () { fc.classList.toggle("flip"); });
+      box.appendChild(w);
+    }
+    var nav = el('<div class="fc-nav"></div>');
+    var prev = el('<button type="button" class="btn">← ' + L("Anterior", "Previous") + "</button>");
+    var next = el('<button type="button" class="btn">' + L("Siguiente", "Next") + " →</button>");
+    var know = el('<button type="button" class="btn primary">✓ ' + L("La sé", "I know it") + "</button>");
+    var again = el('<button type="button" class="btn">↺ ' + L("Repasar", "Again") + "</button>");
+    var mix = el('<button type="button" class="btn">' + L("Mezclar", "Shuffle") + "</button>");
+    var only = el('<button type="button" class="btn">' + (onlyUnknown ? L("Ver todas", "Show all") : L("Solo las que no sé", "Only unknown")) + "</button>");
+    prev.disabled = !deck.length || at === 0; next.disabled = !deck.length || at >= deck.length - 1;
+    know.disabled = again.disabled = !deck.length;
+    prev.addEventListener("click", function () { at--; draw(); });
+    next.addEventListener("click", function () { at++; draw(); });
+    know.addEventListener("click", function () { saved.known[deck[at].front] = true; save(); if (onlyUnknown) { deck.splice(at, 1); at = Math.min(at, Math.max(0, deck.length - 1)); } else if (at < deck.length - 1) at++; draw(); });
+    again.addEventListener("click", function () { saved.known[deck[at].front] = false; save(); if (at < deck.length - 1) at++; draw(); });
+    mix.addEventListener("click", function () { deck = shuffle(deck); at = 0; draw(); });
+    only.addEventListener("click", function () { onlyUnknown = !onlyUnknown; at = 0; show("flashcards"); });
+    [prev, next, know, again, mix, only].forEach(function (b) { nav.appendChild(b); });
+    box.appendChild(nav);
+  }
+  draw();
+}
+
+function viewQuiz(v) {
+  var all = quiz.filter(inTopic), qs = all.slice(), i = 0, right = 0, wrongs = [];
+  var box = el("<div></div>");
+  v.appendChild(box);
+  function start(list) { qs = shuffle(list); i = 0; right = 0; wrongs = []; ask(); }
+  function ask() {
+    box.innerHTML = "";
+    if (!qs.length) { box.appendChild(el('<div class="card empty">' + L("No hay preguntas de este tema.", "No questions for this topic.") + "</div>")); return; }
+    if (i >= qs.length) return finish();
+    var q = qs[i];
+    box.appendChild(el('<div class="q-head"><span>' + L("Pregunta ", "Question ") + (i + 1) + " / " + qs.length + '</span><div class="bar"><i style="width:' + Math.round(i * 100 / qs.length) + '%"></i></div><span>' + right + " ✓</span></div>"));
+    var card = el('<div class="card"></div>');
+    if (q.topic) card.appendChild(el('<div class="muted small">' + esc(q.topic) + "</div>"));
+    card.appendChild(el('<p class="q-text">' + inline(q.question) + "</p>"));
+    var fb = el("<div></div>");
+    var next = el('<button type="button" class="btn primary" style="display:none">' + (i < qs.length - 1 ? L("Siguiente pregunta", "Next question") : L("Ver resultado", "See result")) + " →</button>");
+    next.addEventListener("click", function () { i++; ask(); });
+    q.options.forEach(function (o, k) {
+      var b = el('<button type="button" class="opt">' + String.fromCharCode(65 + k) + ") " + inline(o) + "</button>");
+      b.addEventListener("click", function () {
+        var ok = k === q.answer;
+        if (ok) right++; else wrongs.push(q);
+        card.querySelectorAll(".opt").forEach(function (x, n) { x.disabled = true; if (n === q.answer) x.classList.add("ok"); });
+        if (!ok) b.classList.add("no");
+        fb.className = "fb " + (ok ? "ok" : "no");
+        fb.innerHTML = "<b>" + (ok ? L("¡Correcto!", "Correct!") : L("Incorrecto.", "Wrong.") + " " + L("La respuesta es ", "The answer is ") + String.fromCharCode(65 + q.answer) + ".") + "</b>" + (q.explanation ? "<div>" + md(q.explanation) + "</div>" : "");
+        next.style.display = "";
+      });
+      card.appendChild(b);
+    });
+    card.appendChild(fb);
+    card.appendChild(next);
+    box.appendChild(card);
+  }
+  function finish() {
+    var pct = Math.round(right * 100 / qs.length);
+    if (qs.length === all.length && (saved.best == null || pct > saved.best)) { saved.best = pct; save(); }
+    box.innerHTML = "";
+    var r = el('<div class="card result"><div class="big">' + pct + '%</div><p>' + right + " / " + qs.length + L(" correctas", " right") + '</p><div class="row" style="justify-content:center"></div></div>');
+    var again = el('<button type="button" class="btn primary">' + L("Hacerlo de nuevo", "Try again") + "</button>");
+    again.addEventListener("click", function () { start(all); });
+    r.querySelector(".row").appendChild(again);
+    if (wrongs.length) {
+      var w = wrongs.slice();
+      var redo = el('<button type="button" class="btn">' + L("Repetir las ", "Retry the ") + w.length + L(" falladas", " wrong ones") + "</button>");
+      redo.addEventListener("click", function () { start(w); });
+      r.querySelector(".row").appendChild(redo);
+    }
+    box.appendChild(r);
+  }
+  start(all);
+}
+
+function node(n, lvl) {
+  if (typeof n === "string") n = { label: n };
+  var li = el("<li></li>");
+  var label = n.label || n.title || n.center || "";
+  var d = el('<span class="node' + (lvl === 0 ? " root" : lvl === 1 ? " lvl1" : "") + '"></span>');
+  d.appendChild(document.createTextNode(label));
+  if (n.note || n.description) d.appendChild(el("<small>" + inline(n.note || n.description) + "</small>"));
+  if (n.page || n.source) { d.classList.add("link"); d.title = L("Abrir ", "Open ") + (n.page || n.source); d.addEventListener("click", function () { openblocks.open(n.page || n.source); }); }
+  li.appendChild(d);
+  var kids = n.children || n.branches || [];
+  if (kids.length) { var ul = el("<ul></ul>"); kids.forEach(function (k) { ul.appendChild(node(k, lvl + 1)); }); li.appendChild(ul); }
+  return li;
+}
+function viewMap(v) {
+  var root = { label: map.center || map.title, note: map.note, page: map.page, children: map.branches || map.children || [] };
+  var w = el('<div class="card map"><ul style="padding-left:0"></ul></div>');
+  w.firstChild.appendChild(node(root, 0));
+  w.firstChild.firstChild.style.paddingLeft = "0";
+  v.appendChild(w);
+}
+
+score();
+show();
+</script>
+</body>
+</html>

@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>__OB_TITLE__</title>
+<style>
+__OB_BASE_CSS__
+html{scroll-behavior:smooth}
+body{max-width:820px;font-size:16px;line-height:1.65}
+.doc{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:clamp(20px,6vw,64px);box-shadow:var(--shadow)}
+.doc header{border-bottom:1px solid var(--line);padding-bottom:16px;margin-bottom:22px}
+.doc h1{font-size:clamp(24px,4vw,34px)}
+.meta{color:var(--muted);font-size:14px}
+.doc h2{font-size:21px;margin:28px 0 10px}
+.doc h3{font-size:16px;margin:18px 0 6px}
+.toc{background:var(--soft);border-radius:10px;padding:12px 18px;margin:0 0 22px;font-size:14px}
+.toc ol{margin:6px 0 0}
+.toc a{color:inherit}
+.call{border-left:3px solid var(--accent);background:var(--soft);padding:10px 14px;border-radius:0 9px 9px 0;margin:12px 0}
+table{border-collapse:collapse;width:100%;margin:10px 0 14px;font-size:14px}
+th,td{border:1px solid var(--line);padding:6px 10px;text-align:left;vertical-align:top}
+th{background:var(--soft)}
+.bar-top{display:flex;justify-content:flex-end;margin-bottom:10px}
+@media print{body{max-width:none;font-size:12pt}.doc{border:0;padding:0}.bar-top{display:none}.doc h2{break-after:avoid}}
+</style>
+</head>
+<body>
+<script type="application/json" id="ob-data">__OB_DATA__</script>
+<div class="bar-top noprint"><button type="button" class="btn" id="print"></button></div>
+<article class="doc" id="doc"></article>
+<script>
+__OB_BASE_JS__
+var doc = document.getElementById("doc");
+document.title = DATA.title || document.title;
+var head = el("<header><h1></h1><div class=\"meta\"></div></header>");
+head.querySelector("h1").textContent = DATA.title || "";
+head.querySelector(".meta").textContent = [DATA.subtitle, DATA.author, DATA.date].filter(Boolean).join(" · ");
+doc.appendChild(head);
+var secs = (DATA.sections || []).filter(function (s) { return s && (s.heading || s.body); });
+if (secs.length > 3 && DATA.toc !== false) {
+  var toc = el('<nav class="toc"><b>' + L("Contenido", "Contents") + "</b><ol></ol></nav>");
+  secs.forEach(function (s, i) {
+    var li = el('<li><a href="#s' + i + '"></a></li>');
+    li.firstChild.textContent = s.heading || "";
+    toc.querySelector("ol").appendChild(li);
+  });
+  doc.appendChild(toc);
+}
+secs.forEach(function (s, i) {
+  var sec = el('<section id="s' + i + '"></section>');
+  if (s.heading) { var h = el("<h2></h2>"); h.textContent = s.heading; sec.appendChild(h); }
+  if (s.body) sec.appendChild(el("<div>" + md(s.body) + "</div>"));
+  if (s.callout) sec.appendChild(el('<div class="call">' + md(s.callout) + "</div>"));
+  if (s.table && s.table.columns) {
+    var t = "<table><tr>" + s.table.columns.map(function (c) { return "<th>" + inline(c) + "</th>"; }).join("") + "</tr>" +
+      (s.table.rows || []).map(function (r) { return "<tr>" + r.map(function (c) { return "<td>" + inline(c) + "</td>"; }).join("") + "</tr>"; }).join("") + "</table>";
+    sec.appendChild(el("<div>" + t + "</div>"));
+  }
+  doc.appendChild(sec);
+});
+var pb = document.getElementById("print");
+pb.textContent = L("Guardar como PDF / Imprimir", "Save as PDF / Print");
+pb.addEventListener("click", function () { window.print(); });
+</script>
+</body>
+</html>

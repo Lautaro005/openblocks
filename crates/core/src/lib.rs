@@ -8,6 +8,7 @@
 
 pub mod ai;
 pub mod artifact;
+pub mod artifact_check;
 pub mod family;
 pub mod fonts;
 pub mod http;
