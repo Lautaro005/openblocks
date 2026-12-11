@@ -68,11 +68,18 @@ const TOOL_LABEL: Record<string, string> = {
   web_fetch: "Leyó una página web",
   brain_search: "Buscó en brain",
   lumina_search: "Buscó en Lumina",
+  read_folder: "Leyó la carpeta",
+  write_artifact: "Escribió el artefacto",
+  artifact_template: "Armó el artefacto",
+  edit_artifact: "Corrigió el artefacto",
+  read_artifact: "Leyó el código del artefacto",
+  check_artifact: "Revisó el artefacto",
+  write_spreadsheet: "Escribió la planilla",
 };
 
 function toolLabel(tl: { name: string; input?: any }) {
   const base = t(TOOL_LABEL[tl.name] ?? tl.name);
-  const arg = tl.input?.query ?? tl.input?.path ?? tl.input?.from ?? tl.input?.title ?? tl.input?.name ?? tl.input?.url ?? "";
+  const arg = tl.input?.query ?? tl.input?.path ?? tl.input?.folder ?? tl.input?.from ?? tl.input?.title ?? tl.input?.name ?? tl.input?.url ?? "";
   return arg ? `${base}: ${String(arg).replace(/\.md$/, "")}` : base;
 }
 

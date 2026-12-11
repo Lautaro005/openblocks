@@ -1,8 +1,9 @@
 // An HTML artifact: how it looks (sandboxed, with its linked spreadsheets as data) or its code,
 // with a toggle between the two. The view reloads when the code or a linked spreadsheet changes.
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Eye, Code, ArrowClockwise, Table, Plus, X, FloppyDisk, MagnifyingGlass, FilePlus } from "@phosphor-icons/react";
-import { api, artifactUrl, baseName, dirOf, fileUrl, isSheet, type TreeNode } from "../lib/api";
+import { Eye, Code, ArrowClockwise, Table, Plus, X, FloppyDisk, MagnifyingGlass, FilePlus, Printer, Stethoscope, Warning, Sparkle, CheckCircle } from "@phosphor-icons/react";
+import { api, artifactUrl, baseName, dirOf, fileUrl, isSheet, type ArtifactIssue, type TreeNode } from "../lib/api";
+import { useArtifactFrame } from "../lib/artifactBridge";
 import { useStore } from "../lib/store";
 import { t } from "../lib/i18n";
 import { CodeArea } from "./CodeArea";
@@ -31,6 +32,8 @@ export function ArtifactFrame({ path, height, n = 0 }: { path: string; height?: 
   const [sources, setSources] = useState<string[]>([]);
   const [k, setK] = useState(0);
   const external = useStore((s) => s.external);
+  const ref = useRef<HTMLIFrameElement>(null);
+  useArtifactFrame(ref, path, k);
   useEffect(() => {
     api.artifactInfo(path).then((i) => setSources(i.sources.map((s) => s.path).filter(Boolean) as string[])).catch(() => {});
   }, [path, k]);
@@ -39,6 +42,7 @@ export function ArtifactFrame({ path, height, n = 0 }: { path: string; height?: 
   }, [external]);
   return (
     <iframe
+      ref={ref}
       className="artifact-frame"
       title={baseName(path)}
       sandbox="allow-scripts allow-modals allow-downloads"
@@ -58,6 +62,14 @@ export function ArtifactView({ path }: { path: string }) {
   const [picker, setPicker] = useState(false);
   const [q, setQ] = useState("");
   const pickRef = useRef<HTMLDivElement>(null);
+  const frame = useRef<HTMLIFrameElement>(null);
+  const runtime = useArtifactFrame(frame, path, n);
+  const [issues, setIssues] = useState<ArtifactIssue[] | null>(null);
+  const [hideErr, setHideErr] = useState(false);
+  useEffect(() => {
+    setIssues(null);
+    setHideErr(false);
+  }, [path, n]);
   const theme = document.documentElement.dataset.theme ?? "light";
   const dirty = code != null && code !== saved;
 
@@ -152,6 +164,30 @@ export function ArtifactView({ path }: { path: string }) {
     setPicker(false);
   };
 
+  const review = async () => {
+    try {
+      const r = await api.artifactCheck(path);
+      const ran: ArtifactIssue[] = [
+        ...(r.probe?.errors ?? []).map((m) => ({ level: "error" as const, line: null, msg: t("Al probarlo: {m}", { m }) })),
+        ...(r.probe?.dead ?? []).map((d) => ({ level: "warning" as const, line: null, msg: t("Al probarlo, hacer clic en {d} no cambió nada.", { d }) })),
+      ];
+      setIssues([...r.issues, ...ran]);
+      setHideErr(false);
+    } catch (e: any) {
+      st.toast(e.message, "error");
+    }
+  };
+  const problems = [...runtime.map((m) => t("Al abrirlo: {m}", { m })), ...(issues ?? []).map((i) => (i.line ? t("Línea {n}: ", { n: i.line }) : "") + i.msg)];
+  const fixWithAi = () =>
+    st.askAI(
+      t("El artefacto [[{name}]] ({path}) tiene estos problemas:", { name: baseName(path), path }) +
+        "\n" +
+        problems.map((p) => "- " + p).join("\n") +
+        "\n\n" +
+        t("Leelo con read_artifact, arreglalo con edit_artifact y revisalo con check_artifact hasta que no queden errores.") +
+        "\n",
+    );
+
   return (
     <div className="artifact">
       <div className="artifact-bar">
@@ -207,15 +243,50 @@ export function ArtifactView({ path }: { path: string }) {
             <FloppyDisk size={14} /> {dirty ? t("Guardar") : t("Guardado")}
           </button>
         )}
+        <button className="btn-icon sm" title={t("Revisar errores")} onClick={review}>
+          <Stethoscope size={15} />
+        </button>
+        {mode === "view" && (
+          <button className="btn-icon sm" title={t("Imprimir o guardar como PDF")} onClick={() => frame.current?.contentWindow?.postMessage({ ob: "print" }, "*")}>
+            <Printer size={15} />
+          </button>
+        )}
         {mode === "view" && (
           <button className="btn-icon sm" title={t("Recargar")} onClick={() => setN((x) => x + 1)}>
             <ArrowClockwise size={15} />
           </button>
         )}
       </div>
+      {!hideErr && (problems.length > 0 || issues) && (
+        <div className={`artifact-issues ${problems.length ? (runtime.length || issues?.some((i) => i.level === "error") ? "bad" : "warn") : "ok"}`}>
+          {problems.length ? <Warning size={16} /> : <CheckCircle size={16} />}
+          <div className="artifact-issues-list">
+            {problems.length ? (
+              <>
+                <b>{runtime.length || issues?.some((i) => i.level === "error") ? t("El artefacto tiene errores") : t("Puede que algo no funcione")}</b>
+                <ul>
+                  {problems.slice(0, 6).map((p, i) => (
+                    <li key={i}>{p}</li>
+                  ))}
+                </ul>
+              </>
+            ) : (
+              <b>{t("No encontré problemas.")}</b>
+            )}
+          </div>
+          {problems.length > 0 && (
+            <button className="btn sm primary" onClick={fixWithAi}>
+              <Sparkle size={14} /> {t("Arreglar con IA")}
+            </button>
+          )}
+          <button className="btn-icon sm" title={t("Cerrar")} onClick={() => setHideErr(true)}>
+            <X size={14} />
+          </button>
+        </div>
+      )}
       <div className="artifact-body">
         {mode === "view" ? (
-          <iframe key={n} className="artifact-frame full" title={baseName(path)} sandbox="allow-scripts allow-modals allow-downloads" src={artifactUrl(path, theme, n)} />
+          <iframe ref={frame} key={n} className="artifact-frame full" title={baseName(path)} sandbox="allow-scripts allow-modals allow-downloads" src={artifactUrl(path, theme, n)} />
         ) : code == null ? (
           <div className="pv-loading" />
         ) : (

@@ -193,33 +193,84 @@ fn read_table(p: &Path) -> Result<Value> {
     sheet::tables(p)
 }
 
-/// The script that defines `window.openblocks` before the page's own scripts run.
-fn runtime(data: &Value, theme: &str, path: &str) -> String {
+/// The script that defines `window.openblocks` before the page's own scripts run: the linked
+/// spreadsheets, a `localStorage` the app keeps per artifact, `[[links]]` that open vault pages,
+/// errors reported to the app and, in check mode (`probe`), a pass that clicks what looks clickable.
+fn runtime(data: &Value, theme: &str, path: &str, state: &Value, probe: Option<&str>) -> String {
     // `</` would end the script tag early.
-    let json = data.to_string().replace("</", "<\\/");
+    let js = |v: &Value| v.to_string().replace("</", "<\\/");
     let theme = if theme == "dark" { "dark" } else { "light" };
-    let path = json!(path).to_string().replace("</", "<\\/");
-    format!(
-        r#"<script>(function(){{
-var D={json};
-function file(f){{var k=Object.keys(D);if(!k.length)return null;if(f==null)return D[k[0]];if(D[f])return D[f];
-var l=String(f).toLowerCase();for(var i=0;i<k.length;i++){{var n=k[i].toLowerCase();if(n===l||n.replace(/\.[^.]+$/,"")===l||n.split("/").pop()===l)return D[k[i]];}}return null;}}
-function sheet(f,s){{var x=file(f);if(!x)return null;if(s==null)return x.sheets[0]||null;if(typeof s==="number")return x.sheets[s]||null;
-for(var i=0;i<x.sheets.length;i++)if(x.sheets[i].name===s)return x.sheets[i];return null;}}
-function rows(f,s){{var x=sheet(f,s);return x?x.rows.map(function(r){{return r.slice();}}):[];}}
-function table(f,s){{var r=rows(f,s);while(r.length&&!r[0].some(function(c){{return c!=null&&c!=="";}}))r.shift();if(!r.length)return[];
-var h=r[0].map(function(c,i){{return c==null||c===""?"col"+(i+1):String(c);}});
-return r.slice(1).filter(function(row){{return row.some(function(c){{return c!=null&&c!=="";}});}}).map(function(row){{var o={{}};h.forEach(function(k,i){{o[k]=row[i]==null?null:row[i];}});return o;}});}}
-window.openblocks={{data:D,files:Object.keys(D),theme:"{theme}",path:{path},file:file,sheets:function(f){{var x=file(f);return x?x.sheets:[];}},sheet:sheet,rows:rows,table:table}};
-document.documentElement.dataset.theme="{theme}";
-}})();</script>"#
-    )
+    let probe = probe
+        .filter(|p| p.chars().all(|c| c.is_ascii_alphanumeric()) && !p.is_empty())
+        .map(|p| json!(p))
+        .unwrap_or(json!(false));
+    let code = include_str!("artifact_runtime.js")
+        .replace("__DATA__", &js(data))
+        .replace("__STATE__", &js(state))
+        .replace("__PROBE__", &js(&probe))
+        .replace("__PATH__", &js(&json!(path)))
+        .replace("__THEME__", theme);
+    format!("<script>{code}</script>")
+}
+
+/// Where the app keeps what an artifact saved with `localStorage`.
+pub fn state_path(v: &Vault, rel: &str) -> std::path::PathBuf {
+    use sha2::Digest;
+    let h = sha2::Sha256::digest(rel.as_bytes());
+    let name: String = h[..10].iter().map(|b| format!("{b:02x}")).collect();
+    v.root
+        .join(".openblocks")
+        .join("artifact-state")
+        .join(format!("{name}.json"))
+}
+
+pub fn load_state(v: &Vault, rel: &str) -> Value {
+    std::fs::read_to_string(state_path(v, rel))
+        .ok()
+        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+        .filter(|x| x.is_object())
+        .unwrap_or_else(|| json!({}))
+}
+
+/// Saves an artifact's `localStorage` (an object of strings, at most 512 KB).
+pub fn save_state(v: &Vault, rel: &str, data: &Value) -> Result<()> {
+    let Some(obj) = data.as_object() else {
+        anyhow::bail!("state must be an object");
+    };
+    let clean: Map<String, Value> = obj
+        .iter()
+        .take(500)
+        .map(|(k, x)| {
+            (
+                k.chars().take(200).collect(),
+                json!(x
+                    .as_str()
+                    .map(|s| s.to_string())
+                    .unwrap_or_else(|| x.to_string())),
+            )
+        })
+        .collect();
+    let text = serde_json::to_string(&clean)?;
+    if text.len() > 512 * 1024 {
+        anyhow::bail!("the artifact saved too much (more than 512 KB)");
+    }
+    let p = state_path(v, rel);
+    if let Some(d) = p.parent() {
+        std::fs::create_dir_all(d)?;
+    }
+    std::fs::write(p, text)?;
+    Ok(())
 }
 
 /// The page as the app serves it: the runtime goes first in `<head>` (or at the very top).
-pub fn render(v: &Vault, rel: &str, html: &str, theme: &str) -> String {
+pub fn render(v: &Vault, rel: &str, html: &str, theme: &str, probe: Option<&str>) -> String {
     let data = data(v, rel, html);
-    let rt = runtime(&data, theme, rel);
+    let state = if probe.is_some() {
+        json!({})
+    } else {
+        load_state(v, rel)
+    };
+    let rt = runtime(&data, theme, rel, &state, probe);
     let lower = html.to_ascii_lowercase();
     if let Some(h) = lower.find("<head") {
         if let Some(e) = lower[h..].find('>') {
@@ -278,6 +329,307 @@ pub fn template(title: &str, sources: &[String]) -> String {
     set_data_sources(&base, sources)
 }
 
+// ---------- ready-made artifacts ----------
+
+/// The templates an agent can fill with content instead of writing HTML and JavaScript.
+pub const TEMPLATES: &[&str] = &["study", "slides", "document", "dashboard"];
+
+fn arr<'a>(v: &'a Value, keys: &[&str]) -> Vec<&'a Value> {
+    for k in keys {
+        if let Some(a) = v.get(*k).and_then(|x| x.as_array()) {
+            return a.iter().collect();
+        }
+    }
+    vec![]
+}
+
+fn text(v: &Value, keys: &[&str]) -> String {
+    for k in keys {
+        match v.get(*k) {
+            Some(Value::String(s)) if !s.trim().is_empty() => return s.trim().to_string(),
+            Some(Value::Array(a)) if !a.is_empty() => {
+                return a
+                    .iter()
+                    .map(|x| {
+                        x.as_str()
+                            .map(|s| s.to_string())
+                            .unwrap_or_else(|| x.to_string())
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            }
+            Some(Value::Number(n)) => return n.to_string(),
+            _ => {}
+        }
+    }
+    String::new()
+}
+
+fn strings(v: &Value, keys: &[&str]) -> Vec<String> {
+    for k in keys {
+        match v.get(*k) {
+            Some(Value::Array(a)) => {
+                return a
+                    .iter()
+                    .filter_map(|x| {
+                        x.as_str()
+                            .map(|s| s.trim().to_string())
+                            .or_else(|| (!x.is_null()).then(|| x.to_string()))
+                    })
+                    .filter(|s| !s.is_empty())
+                    .collect()
+            }
+            Some(Value::String(s)) => {
+                return s
+                    .lines()
+                    .map(|l| {
+                        l.trim()
+                            .trim_start_matches(['-', '*', '•'])
+                            .trim()
+                            .to_string()
+                    })
+                    .filter(|l| !l.is_empty())
+                    .collect()
+            }
+            _ => {}
+        }
+    }
+    vec![]
+}
+
+/// Cleans what the model wrote for a template: accepts the usual synonyms (question/answer,
+/// q/a, term/definition…), answers given as a letter or as the option's text, lists written as a
+/// single string. Returns the clean data and the problems the model should fix.
+pub fn normalize(kind: &str, data: &Value) -> (Value, Vec<String>) {
+    let mut problems = vec![];
+    let title = text(data, &["title", "name"]);
+    if title.is_empty() {
+        problems.push("add a `title`".to_string());
+    }
+    let lang = if text(data, &["lang", "language"])
+        .to_lowercase()
+        .starts_with("en")
+    {
+        "en"
+    } else {
+        "es"
+    };
+    let mut out =
+        json!({"title": title, "subtitle": text(data, &["subtitle", "description"]), "lang": lang});
+    match kind {
+        "study" => {
+            let sections: Vec<Value> = arr(data, &["sections", "topics", "summary", "review"])
+                .into_iter()
+                .filter_map(|s| {
+                    if let Some(t) = s.as_str() {
+                        return Some(json!({"title": "", "summary": t}));
+                    }
+                    let t = text(s, &["title", "topic", "heading", "name"]);
+                    let sum = text(s, &["summary", "text", "body", "content", "resumen"]);
+                    let pts = strings(s, &["points", "key_points", "keyPoints", "bullets", "ideas"]);
+                    (!t.is_empty() || !sum.is_empty()).then(|| json!({"title": t, "summary": sum, "points": pts, "source": text(s, &["source", "page"])}))
+                })
+                .collect();
+            let cards: Vec<Value> = arr(data, &["flashcards", "cards"])
+                .into_iter()
+                .filter_map(|c| {
+                    let f = text(c, &["front", "question", "q", "term", "concept", "pregunta"]);
+                    let b = text(c, &["back", "answer", "a", "definition", "respuesta"]);
+                    (!f.is_empty() && !b.is_empty()).then(|| json!({"front": f, "back": b, "topic": text(c, &["topic", "section", "tema"])}))
+                })
+                .collect();
+            let mut quiz = vec![];
+            for (i, q) in arr(
+                data,
+                &["quiz", "questions", "multiple_choice", "multipleChoice"],
+            )
+            .into_iter()
+            .enumerate()
+            {
+                let question = text(q, &["question", "q", "pregunta", "text"]);
+                let options = strings(q, &["options", "choices", "answers", "opciones"]);
+                if question.is_empty() || options.len() < 2 {
+                    problems.push(format!(
+                        "quiz question {} needs `question` and at least 2 `options`",
+                        i + 1
+                    ));
+                    continue;
+                }
+                let ans = q
+                    .get("answer")
+                    .or(q.get("correct"))
+                    .or(q.get("correct_answer"))
+                    .or(q.get("respuesta"))
+                    .cloned()
+                    .unwrap_or(Value::Null);
+                let idx = match &ans {
+                    Value::Number(n) => n.as_u64().map(|n| n as usize),
+                    Value::String(s) => {
+                        let st = s.trim();
+                        let letter = st.trim_end_matches([')', '.']).to_ascii_uppercase();
+                        if letter.len() == 1 && letter.as_bytes()[0].is_ascii_uppercase() {
+                            Some((letter.as_bytes()[0] - b'A') as usize)
+                        } else if let Ok(n) = st.parse::<usize>() {
+                            Some(n)
+                        } else {
+                            let f = crate::search::fold(st);
+                            options.iter().position(|o| crate::search::fold(o) == f)
+                        }
+                    }
+                    _ => None,
+                };
+                match idx.filter(|&x| x < options.len()) {
+                    Some(a) => quiz.push(json!({"question": question, "options": options, "answer": a, "explanation": text(q, &["explanation", "why", "explicacion"]), "topic": text(q, &["topic", "section", "tema"])})),
+                    None => problems.push(format!("quiz question {} (\"{}\"): `answer` must be the 0-based index of the right option (or its letter)", i + 1, question.chars().take(60).collect::<String>())),
+                }
+            }
+            let map = data
+                .get("map")
+                .or(data.get("concept_map"))
+                .or(data.get("mindmap"))
+                .cloned()
+                .unwrap_or(Value::Null);
+            if sections.is_empty() && cards.is_empty() && quiz.is_empty() && map.is_null() {
+                problems.push("it has no content: fill `sections`, `flashcards`, `quiz` and/or `map` with the real content".into());
+            }
+            if !sections.is_empty() && !cards.is_empty() && cards.len() < sections.len() {
+                problems.push(format!("only {} flashcards for {} sections: write at least 2-3 per section from the notes", cards.len(), sections.len()));
+            }
+            if !sections.is_empty() && !quiz.is_empty() && quiz.len() < sections.len().min(10) {
+                problems.push(format!(
+                    "only {} quiz questions for {} sections: write at least one per section",
+                    quiz.len(),
+                    sections.len()
+                ));
+            }
+            out["sections"] = json!(sections);
+            out["flashcards"] = json!(cards);
+            out["quiz"] = json!(quiz);
+            out["map"] = map;
+        }
+        "slides" => {
+            let slides: Vec<Value> = arr(data, &["slides", "pages"])
+                .into_iter()
+                .map(|s| {
+                    if let Some(t) = s.as_str() {
+                        return json!({"title": t});
+                    }
+                    let mut o = json!({"title": text(s, &["title", "heading"]), "kind": text(s, &["kind", "type", "layout"]), "body": text(s, &["body", "text", "content"]),
+                        "bullets": strings(s, &["bullets", "points", "items"]), "notes": text(s, &["notes", "speaker_notes"]), "big": text(s, &["big", "number", "stat"])});
+                    for k in ["left", "right"] {
+                        o[k] = json!(text(s, &[k]));
+                    }
+                    o
+                })
+                .collect();
+            if slides.is_empty() {
+                problems.push("add `slides`: a list of {title, bullets | body, notes?}".into());
+            }
+            out["slides"] = json!(slides);
+        }
+        "document" => {
+            let secs: Vec<Value> = arr(data, &["sections", "chapters", "parts"])
+                .into_iter()
+                .map(|s| {
+                    let mut o = json!({"heading": text(s, &["heading", "title"]), "body": text(s, &["body", "text", "content"]), "callout": text(s, &["callout", "note"])});
+                    if let Some(t) = s.get("table").filter(|t| t.get("columns").is_some()) {
+                        o["table"] = t.clone();
+                    }
+                    o
+                })
+                .collect();
+            if secs.is_empty() {
+                problems.push("add `sections`: a list of {heading, body (Markdown)}".into());
+            }
+            out["sections"] = json!(secs);
+            out["author"] = json!(text(data, &["author"]));
+            out["date"] = json!(text(data, &["date"]));
+        }
+        "dashboard" => {
+            out["kpis"] = json!(arr(data, &["kpis", "stats", "metrics"]));
+            out["charts"] = json!(arr(data, &["charts", "graphs"]));
+            out["table"] = data.get("table").cloned().unwrap_or(Value::Null);
+            if out["kpis"].as_array().is_some_and(|a| a.is_empty())
+                && out["charts"].as_array().is_some_and(|a| a.is_empty())
+                && out["table"].is_null()
+            {
+                problems.push("add `kpis`, `charts` and/or `table`".into());
+            }
+        }
+        _ => problems.push(format!(
+            "unknown template {kind}: use one of {}",
+            TEMPLATES.join(", ")
+        )),
+    }
+    (out, problems)
+}
+
+/// The spreadsheets a dashboard reads (`charts[].from`, `table.from`), to link as data.
+pub fn template_sources(data: &Value) -> Vec<String> {
+    let mut out: Vec<String> = vec![];
+    let mut add = |v: &Value| {
+        if let Some(s) = v.get("from").and_then(|x| x.as_str()) {
+            if !s.trim().is_empty() && !out.contains(&s.trim().to_string()) {
+                out.push(s.trim().to_string());
+            }
+        }
+    };
+    for c in data["charts"].as_array().into_iter().flatten() {
+        add(c);
+    }
+    add(&data["table"]);
+    out
+}
+
+/// Builds a template artifact with this (already normalized) data.
+pub fn build_template(kind: &str, data: &Value) -> Result<String> {
+    let page = match kind {
+        "study" => include_str!("artifact_templates/study.html"),
+        "slides" => include_str!("artifact_templates/slides.html"),
+        "document" => include_str!("artifact_templates/document.html"),
+        "dashboard" => include_str!("artifact_templates/dashboard.html"),
+        _ => anyhow::bail!(
+            "unknown template {kind}: use one of {}",
+            TEMPLATES.join(", ")
+        ),
+    };
+    let title = crate::util::escape_html(data["title"].as_str().unwrap_or(""));
+    // `</` would end the data script early; `<!--` could start a comment state.
+    let json = data
+        .to_string()
+        .replace("</", "<\\/")
+        .replace("<!--", "\\u003c!--");
+    let html = page
+        .replace(
+            "__OB_BASE_CSS__",
+            include_str!("artifact_templates/base.css"),
+        )
+        .replace("__OB_BASE_JS__", include_str!("artifact_templates/base.js"))
+        .replace("__OB_TITLE__", &title)
+        .replace("__OB_DATA__", &json)
+        .replace(
+            "<html lang=\"es\">",
+            if data["lang"] == "en" {
+                "<html lang=\"en\">"
+            } else {
+                "<html lang=\"es\">"
+            },
+        );
+    let sources = template_sources(data);
+    Ok(if sources.is_empty() {
+        html
+    } else {
+        set_data_sources(&html, &sources)
+    })
+}
+
+/// The data inside a template artifact (to change it and build it again).
+pub fn template_data(html: &str) -> Option<Value> {
+    let i = html.find("id=\"ob-data\">")? + "id=\"ob-data\">".len();
+    let e = html[i..].find("</script>")? + i;
+    serde_json::from_str(&html[i..e].replace("<\\/", "</")).ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -301,10 +653,10 @@ mod tests {
         std::fs::write(dir.path().join("t.csv"), "Mes,Total\nEnero,10\n").unwrap();
         v.reindex();
         let html = "<!doctype html><html><head><meta name=\"openblocks-data\" content=\"t.csv\"><script>x()</script></head></html>";
-        let out = render(&v, "a.html", html, "dark");
+        let out = render(&v, "a.html", html, "dark", None);
         let rt = out.find("window.openblocks").unwrap();
         assert!(rt < out.find("x()").unwrap());
         assert!(out.contains("\"Enero\""));
-        assert!(out.contains("theme:\"dark\""));
+        assert!(out.contains("THEME=\"dark\""));
     }
 }

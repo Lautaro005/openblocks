@@ -59,7 +59,7 @@ anyway".
 |---|---|
 | **Your folder, your files** | A vault is any folder. Pages are `.md` files with Obsidian's syntax: `[[links]]`, `![[embeds]]`, `#tags`, YAML properties, `> [!note]` callouts. Open an existing Obsidian vault as is; edits from other apps show up at once. |
 | **Block editor** | `/` menu, headings, tasks, tables, highlighted code, callouts, toggles, drag handles, Markdown shortcuts, paste Markdown as blocks, page properties, daily notes and templates. `/page` makes a linked subpage; `/lumina`, `/brain` and `/skill` bring in your meetings, your memory and your skills. Columns like Notion's (up to 4, drag a block beside another), toggle headings, `⌘F` find and replace (case, whole word, regex), and a desktop-style rectangle to select many blocks at once. No separate edit mode: the document is the view. |
-| **HTML artifacts** | `.html` pages that run inside the app, like Claude's artifacts: a View/Code toggle, spreadsheets linked as live data (`openblocks.table()`), embedded in pages with `![[file.html]]`, and made by the AI on request. Sandboxed: no access to your vault or the network. |
+| **HTML artifacts** | `.html` pages that run inside the app, like Claude's artifacts: a View/Code toggle, spreadsheets linked as live data (`openblocks.table()`), embedded in pages with `![[file.html]]`, and made by the AI on request — from ready-made templates (study guide with flashcards, quiz and concept map; slides; document; dashboard) or its own HTML, checked for errors and clicked through before it says it's done. Sandboxed: no access to your vault or the network. |
 | **Files** | Drop any file on a page. PDF, Word, Excel, CSV, PowerPoint, images, audio and video preview on the side (drag its edge to resize) or in a floating window — read locally, no internet. PDFs open in a built-in viewer with zoom and selectable text, and `.xlsx`/`.csv` in a spreadsheet editor with formulas. |
 | **Import from Notion** | Settings → Import brings a whole Notion workspace — pages, subpages, databases with typed properties, images and files — with an integration token or Notion's own `.zip` export. Links become `[[wikilinks]]`. |
 | **Sidebar and folders** | A resizable sidebar that floats over the page when hidden (mouse to the left edge). Folders open with a click on their name and list their contents sorted by name, date, type or by hand, as a list or a grid — or open on an HTML page of their own. |
@@ -111,17 +111,19 @@ Tools: `search_pages`, `find_by_name`, `read_page`, `list_pages`, `backlinks`, `
 `edit_page`, `set_property`, `create_folder`, `move`, `delete`, and with `--with web,brain,lumina` also `web_search`,
 `web_fetch`, `brain_search`, `brain_skills`, `brain_read`, `lumina_search`.
 
-Which vaults: with no option, what Settings → Family → MCP says (the open vault, or all of them); `--all` offers every
+Which vaults: with no option, what Settings → Use with another AI → On this computer says (the open vault, or all of them); `--all` offers every
 vault (tools take a `vault` argument and there is a `list_vaults` tool); `--vault <dir>` offers one. `--read-only`
 removes the tools that change anything.
 
-**Remote access.** Settings → Family → *Remote access by URL* publishes the same MCP server with a Cloudflare tunnel, for
-agents that run in the cloud (Claude.ai, ChatGPT, Manus…) or on another computer. OpenBlocks serves MCP over HTTP on
-`127.0.0.1:47890` and `cloudflared` publishes it: a quick tunnel (`*.trycloudflare.com`, no account) or your own
-named tunnel and domain. The URL carries a secret token (`https://…/<token>/mcp`, or `Authorization: Bearer <token>`);
-without it every request gets `404`. Regenerate the token to cut off a URL, and turn on read-only to keep remote
-agents from changing anything. `cloudflared` is used from your PATH or downloaded from Cloudflare's release and checked
-against the published SHA256.
+**Remote access.** Settings → *Use with another AI* → *By URL (cloud)* publishes the same MCP server for agents that
+run in the cloud (Claude.ai, ChatGPT, Manus…), with the same panel as brain and AI WorkStudio. OpenBlocks serves MCP
+over HTTP on `127.0.0.1:47890` (JSON, no SSE) and you pick how it's published: **Tailscale Funnel** (fixed and free,
+recommended; OpenBlocks uses Funnel port `10000`, so it can run next to brain on 443 and WorkStudio on 8443), **ngrok**
+(your authtoken and free domain), a **quick Cloudflare** tunnel (`*.trycloudflare.com`, no account, the URL changes) or
+a **named Cloudflare** tunnel with your domain — or *only on this computer*. The URL carries a secret token
+(`https://…/<token>/mcp`, or `Authorization: Bearer <token>`); without it every request gets `404`. It starts
+**read-only**; *Test the URL* runs `initialize` + `tools/list` through the public URL. Regenerate the token to cut off a
+URL. Secrets go to the tunnel by environment variable, never on the command line.
 
 ## How it is built
 

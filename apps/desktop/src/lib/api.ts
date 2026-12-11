@@ -52,7 +52,8 @@ export type SheetBook = { sheets: Sheet[]; writable: boolean };
 
 export const isHtml = (p: string) => /\.html?$/i.test(p);
 export const isSheet = (p: string) => /\.(xlsx|xlsm|xls|ods|csv|tsv)$/i.test(p);
-export const artifactUrl = (path: string, theme: string, n = 0) => "/api/artifact" + q({ path, theme, v: n || undefined });
+export const artifactUrl = (path: string, theme: string, n = 0, probe?: string) => "/api/artifact" + q({ path, theme, v: n || undefined, probe });
+export type ArtifactIssue = { level: "error" | "warning"; line: number | null; msg: string };
 
 export class ApiError extends Error {
   status: number;
@@ -155,6 +156,9 @@ export const api = {
   saveText: (path: string, text: string) => req<{ ok: boolean }>("PUT", "/api/text" + q({ path }), { text }),
   artifactInfo: (path: string) => req<{ sources: { name: string; path: string | null }[] }>("GET", "/api/artifact/info" + q({ path })),
   artifactData: (path: string, sources: string[]) => req<{ text: string }>("PUT", "/api/artifact/data" + q({ path }), { sources }),
+  artifactState: (path: string, data: Record<string, string>) => req("PUT", "/api/artifact/state" + q({ path }), data),
+  artifactCheck: (path: string) => req<{ issues: ArtifactIssue[]; probe: { errors: string[]; dead: string[]; clicked: number } | null }>("GET", "/api/artifact/check" + q({ path })),
+  artifactProbeDone: (id: string, result: unknown) => req("POST", "/api/artifact/probe/" + encodeURIComponent(id), result),
   createFile: (folder: string, name: string, kind: "html" | "xlsx", sources: string[] = []) =>
     req<{ path: string }>("POST", "/api/file/create", { folder, name, kind, sources }),
   open: (path: string, reveal = false) => req("POST", "/api/open", { path, reveal }),
@@ -180,6 +184,7 @@ export const api = {
   remoteToken: () => req<any>("POST", "/api/remote/token"),
   remoteInstall: () => req("POST", "/api/remote/install"),
   remoteReconnect: () => req<any>("POST", "/api/remote/reconnect"),
+  remoteTest: (url: string) => req<{ ok: boolean; code: string; tools: number; detail: string }>("POST", "/api/remote/test", { url }),
   local: () => req<any>("GET", "/api/local"),
   llamacpp: () =>
     req<{ server: string | null; served: string[]; files: { name: string; path: string; size: number; vision: boolean }[]; dirs: string[]; engine: boolean }>("GET", "/api/llamacpp"),

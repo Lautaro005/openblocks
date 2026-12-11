@@ -1,18 +1,21 @@
-//! Remote access: the MCP server by URL, published with a Cloudflare tunnel (the same design as
-//! brain). Agents that run in the cloud (Claude.ai, ChatGPT, Manus…) or on another computer connect
-//! with a URL.
+//! Remote access: the MCP server by URL for AIs that can't start a local command (Claude.ai,
+//! ChatGPT, Manus and other agents on the web), the same design as brain's «Por URL (nube)» and
+//! AI WorkStudio's «Usar con otra IA → Por URL».
 //!
-//! - A second local listener on `127.0.0.1:47890` serves MCP over streamable HTTP (JSON responses)
-//!   and nothing else.
-//! - `cloudflared` publishes that port. "quick" mode needs no account (a `*.trycloudflare.com` URL
-//!   that changes each time); "named" mode uses a tunnel of the user's Cloudflare account (tunnel
-//!   token + their hostname) with a fixed URL.
+//! - A second local listener on `127.0.0.1:47890` serves MCP over streamable HTTP (JSON responses,
+//!   no SSE) and nothing else.
+//! - A tunnel publishes it, chosen by the user: Tailscale Funnel (fixed URL, recommended; on port
+//!   10000 so brain on 443 and WorkStudio on 8443 can be published from the same computer), ngrok
+//!   (fixed URL with the account's free domain), Cloudflare quick (no account, the URL changes) or
+//!   Cloudflare named (the user's domain), or only this computer (`http://127.0.0.1`).
 //!
 //! Security: the URL carries a secret token (`https://…/<token>/mcp`); without it every request
 //! gets 404. `Authorization: Bearer <token>` on `/mcp` works too. Regenerating the token cuts the old
-//! URL at once. Read-only mode hides and refuses every tool that changes the vault. The config lives
-//! in `~/.openblocks/remote.json` (0600). `cloudflared` comes from Cloudflare's GitHub release and is
-//! checked against the SHA256 Cloudflare publishes.
+//! URL at once. Read-only by default: only the tools that read are listed and callable. The config
+//! lives in `~/.openblocks/remote.json` (0600); tunnel secrets reach the tunnel through environment
+//! variables, never the command line. OpenBlocks never downloads Tailscale or ngrok; `cloudflared`
+//! can be downloaded from Cloudflare's GitHub release, checked against the SHA256 Cloudflare
+//! publishes (and the one brain downloaded is found too).
 
 use std::collections::VecDeque;
 use std::path::PathBuf;
@@ -38,19 +41,32 @@ pub fn port() -> u16 {
         .unwrap_or(47890)
 }
 
+/// Tailscale Funnel port: brain uses 443 and AI WorkStudio 8443 (Funnel only offers 443, 8443
+/// and 10000), so the three apps can be published at once.
+pub const FUNNEL_PORT: u16 = 10000;
+pub const MODES: &[&str] = &["local", "tailscale", "ngrok", "quick", "named"];
+
 const CF_RELEASES: &str = "https://github.com/cloudflare/cloudflared/releases";
 const CF_API: &str = "https://api.github.com/repos/cloudflare/cloudflared/releases/latest";
+
+fn default_true() -> bool {
+    true
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
     pub token: String,
     pub enabled: bool,
+    #[serde(default = "default_true")]
     pub read_only: bool,
-    /// "quick" | "named"
+    /// "local" | "tailscale" | "ngrok" | "quick" | "named"
     pub mode: String,
+    /// Cloudflare named tunnel: the public hostname and the tunnel token.
     pub hostname: String,
     pub tunnel_token: String,
+    pub ngrok_authtoken: String,
+    pub ngrok_domain: String,
     pub keep_awake: bool,
 }
 
@@ -59,10 +75,12 @@ impl Default for Config {
         Config {
             token: String::new(),
             enabled: false,
-            read_only: false,
-            mode: "quick".into(),
+            read_only: true,
+            mode: "tailscale".into(),
             hostname: String::new(),
             tunnel_token: String::new(),
+            ngrok_authtoken: String::new(),
+            ngrok_domain: String::new(),
             keep_awake: true,
         }
     }
@@ -141,7 +159,12 @@ fn save(c: &Config) -> Result<()> {
 struct Rt {
     tunnel: Option<tokio::process::Child>,
     awake: Option<tokio::process::Child>,
+    /// The public base URL the tunnel printed (or that we know for fixed hostnames).
     url: Option<String>,
+    /// Tailscale asks to turn Funnel on in the account: the link it printed.
+    action_url: Option<String>,
+    /// A failure that retrying won't fix (no session, a wrong token…).
+    fatal: Option<String>,
     logs: VecDeque<String>,
     error: String,
     listening: bool,
@@ -166,18 +189,64 @@ fn mcp_cache() -> &'static McpCache {
 
 fn log(line: impl Into<String>) {
     let mut r = rt().lock().unwrap();
-    r.logs.push_back(line.into());
+    // Tokens never reach the log: the tunnel only knows the port, and secrets go by env.
+    r.logs.push_back(line.into().chars().take(400).collect());
     while r.logs.len() > 200 {
         r.logs.pop_front();
     }
 }
 
+fn brain_bin(name: &str) -> PathBuf {
+    let exe = if cfg!(windows) {
+        format!("{name}.exe")
+    } else {
+        name.to_string()
+    };
+    dirs::home_dir()
+        .unwrap_or_default()
+        .join(".brain")
+        .join("data")
+        .join("bin")
+        .join(exe)
+}
+
+fn find_tool(bin: &str, extra: &[PathBuf]) -> Option<PathBuf> {
+    util::which(bin).or_else(|| extra.iter().find(|p| p.is_file()).cloned())
+}
+
 pub fn cloudflared_path() -> Option<PathBuf> {
-    if let Some(p) = util::which("cloudflared") {
-        return Some(p);
+    find_tool(
+        "cloudflared",
+        &[
+            local_bin(),
+            brain_bin("cloudflared"),
+            PathBuf::from("/opt/homebrew/bin/cloudflared"),
+            PathBuf::from("/usr/local/bin/cloudflared"),
+        ],
+    )
+}
+
+/// The program a mode needs, if it is installed.
+pub fn tool_path(mode: &str) -> Option<PathBuf> {
+    match mode {
+        "tailscale" => find_tool(
+            "tailscale",
+            &[
+                PathBuf::from("/Applications/Tailscale.app/Contents/MacOS/Tailscale"),
+                PathBuf::from(r"C:\Program Files\Tailscale\tailscale.exe"),
+            ],
+        ),
+        "ngrok" => find_tool(
+            "ngrok",
+            &[
+                brain_bin("ngrok"),
+                PathBuf::from("/opt/homebrew/bin/ngrok"),
+                PathBuf::from("/usr/local/bin/ngrok"),
+            ],
+        ),
+        "quick" | "named" => cloudflared_path(),
+        _ => None,
     }
-    let p = local_bin();
-    p.exists().then_some(p)
 }
 
 fn local_bin() -> PathBuf {
@@ -188,16 +257,162 @@ fn local_bin() -> PathBuf {
     })
 }
 
-/// What the Settings card shows (no tunnel token, only whether there is one).
-pub fn public() -> Value {
+/// Why a mode can't start yet (a missing program or setting), as a code the UI translates.
+pub fn missing(c: &Config) -> Option<&'static str> {
+    match c.mode.as_str() {
+        "local" => None,
+        "tailscale" if tool_path("tailscale").is_none() => Some("no_tailscale"),
+        "ngrok" if tool_path("ngrok").is_none() => Some("no_ngrok"),
+        "ngrok" if c.ngrok_authtoken.trim().is_empty() => Some("no_ngrok_token"),
+        "quick" | "named" if tool_path("quick").is_none() => Some("no_cloudflared"),
+        "named" if c.tunnel_token.trim().is_empty() || c.hostname.trim().is_empty() => {
+            Some("no_cf_named")
+        }
+        _ => None,
+    }
+}
+
+fn clean_host(s: &str) -> String {
+    s.trim()
+        .trim_start_matches("https://")
+        .trim_start_matches("http://")
+        .trim_end_matches('/')
+        .to_lowercase()
+}
+
+/// The tunnel's command, with its secrets in the environment.
+fn tunnel_command(c: &Config, exe: &std::path::Path) -> tokio::process::Command {
+    let target = format!("http://127.0.0.1:{}", port());
+    let mut cmd = util::tokio_command(exe);
+    match c.mode.as_str() {
+        // Foreground: the Funnel lives as long as the process.
+        "tailscale" => {
+            cmd.args(["funnel", &format!("--https={FUNNEL_PORT}"), &target]);
+        }
+        "ngrok" => {
+            cmd.args(["http", &target, "--log", "stdout", "--log-format", "logfmt"]);
+            let d = clean_host(&c.ngrok_domain);
+            if !d.is_empty() {
+                cmd.arg(format!("--url=https://{d}"));
+            }
+            cmd.env("NGROK_AUTHTOKEN", c.ngrok_authtoken.trim());
+        }
+        "named" => {
+            cmd.args(["tunnel", "--no-autoupdate", "run"])
+                .env("TUNNEL_TOKEN", c.tunnel_token.trim());
+        }
+        _ => {
+            cmd.args(["tunnel", "--no-autoupdate", "--url", &target]);
+        }
+    }
+    cmd
+}
+
+/// The first `https://…` in a line, cut at a space, quote or bracket.
+fn https_in(line: &str) -> Option<String> {
+    let i = line.find("https://")?;
+    let url: String = line[i..]
+        .chars()
+        .take_while(|c| !c.is_whitespace() && !matches!(c, '"' | '\'' | '|' | '<' | '>' | ')'))
+        .collect();
+    Some(url.trim_end_matches(['/', '.', ',']).to_string())
+}
+
+/// The public URL a tunnel prints, if this line has it.
+pub fn url_in(line: &str, mode: &str) -> Option<String> {
+    match mode {
+        "tailscale" => https_in(line).filter(|u| u.contains(".ts.net")),
+        "ngrok" => {
+            if !(line.contains("started tunnel") || line.contains("obj=tunnels")) {
+                return None;
+            }
+            let i = line.find("url=")?;
+            let v: String = line[i + 4..]
+                .chars()
+                .take_while(|c| !c.is_whitespace())
+                .collect();
+            Some(v.trim_matches('"').to_string()).filter(|u| u.starts_with("https://"))
+        }
+        "quick" => https_in(line)
+            .filter(|u| u.ends_with(".trycloudflare.com") && !u.contains("api.trycloudflare.com")),
+        _ => None,
+    }
+}
+
+/// A line that says retrying won't help (no session, a wrong token…).
+pub fn fatal_in(line: &str, mode: &str) -> bool {
+    let l = line.to_ascii_lowercase();
+    match mode {
+        "tailscale" => {
+            l.contains("not logged in")
+                || l.contains("needslogin")
+                || l.contains("logged out")
+                || l.contains("access denied")
+                || l.contains("failed to connect to local tailscaled")
+        }
+        "ngrok" => l.contains("err_ngrok_"),
+        "named" => {
+            l.contains("unauthorized") || l.contains("invalid tunnel") || l.contains("not valid")
+        }
+        _ => false,
+    }
+}
+
+/// `https://<computer>.<tailnet>.ts.net:10000` from `tailscale status --json`.
+async fn tailscale_base() -> Option<String> {
+    let bin = tool_path("tailscale")?;
+    let out = tokio::time::timeout(
+        Duration::from_secs(4),
+        util::tokio_command(bin).args(["status", "--json"]).output(),
+    )
+    .await
+    .ok()?
+    .ok()?;
+    let v: Value = serde_json::from_slice(&out.stdout).ok()?;
+    let dns = v
+        .pointer("/Self/DNSName")?
+        .as_str()?
+        .trim_end_matches('.')
+        .to_string();
+    (!dns.is_empty()).then(|| format!("https://{dns}:{FUNNEL_PORT}"))
+}
+
+/// What the Settings panel shows (no secrets, only whether there are some).
+pub async fn public() -> Value {
     let c = load();
+    if c.enabled && c.mode == "tailscale" {
+        let need = {
+            let r = rt().lock().unwrap();
+            r.url.is_none() && r.tunnel.is_some()
+        };
+        if need {
+            if let Some(b) = tailscale_base().await {
+                rt().lock().unwrap().url = Some(b);
+            }
+        }
+    }
     let r = rt().lock().unwrap();
-    let base = if c.mode == "named" && !c.hostname.is_empty() {
-        r.url
-            .clone()
-            .or_else(|| r.tunnel.as_ref().map(|_| format!("https://{}", c.hostname)))
+    let running = r.tunnel.is_some();
+    let base = match c.mode.as_str() {
+        "named" if running && !c.hostname.is_empty() => Some(format!("https://{}", c.hostname)),
+        "ngrok" if running && r.url.is_none() && !clean_host(&c.ngrok_domain).is_empty() => {
+            Some(format!("https://{}", clean_host(&c.ngrok_domain)))
+        }
+        _ => r.url.clone(),
+    };
+    let local_url = format!("http://127.0.0.1:{}/{}/mcp", port(), c.token);
+    let url = if !c.enabled {
+        String::new()
+    } else if c.mode == "local" {
+        if r.listening {
+            local_url.clone()
+        } else {
+            String::new()
+        }
     } else {
-        r.url.clone()
+        base.as_ref()
+            .map(|b| format!("{}/{}/mcp", b.trim_end_matches('/'), c.token))
+            .unwrap_or_default()
     };
     json!({
         "enabled": c.enabled,
@@ -205,18 +420,26 @@ pub fn public() -> Value {
         "mode": c.mode,
         "hostname": c.hostname,
         "has_tunnel_token": !c.tunnel_token.is_empty(),
+        "has_ngrok_token": !c.ngrok_authtoken.is_empty(),
+        "ngrok_domain": c.ngrok_domain,
         "keep_awake": c.keep_awake,
         "port": port(),
-        "token": c.token,
-        "base_url": base,
-        "url": base.as_ref().map(|b| format!("{}/{}/mcp", b.trim_end_matches('/'), c.token)),
-        "local_url": format!("http://127.0.0.1:{}/{}/mcp", port(), c.token),
-        "cloudflared": cloudflared_path(),
+        "funnel_port": FUNNEL_PORT,
+        "url": url,
+        "local_url": local_url,
+        "action_url": r.action_url.clone().unwrap_or_default(),
+        "fatal": r.fatal.clone().unwrap_or_default(),
+        "missing": missing(&c).unwrap_or(""),
+        "tools": {
+            "tailscale": tool_path("tailscale").is_some(),
+            "ngrok": tool_path("ngrok").is_some(),
+            "cloudflared": cloudflared_path().is_some(),
+        },
         "installing": r.installing,
-        "running": r.tunnel.is_some(),
+        "running": running,
         "listening": r.listening,
         "error": r.error,
-        "logs": r.logs.iter().rev().take(12).rev().cloned().collect::<Vec<_>>(),
+        "logs": r.logs.iter().rev().take(40).rev().cloned().collect::<Vec<_>>(),
     })
 }
 
@@ -233,7 +456,8 @@ fn valid_hostname(h: &str) -> bool {
         })
 }
 
-/// Applies a change from Settings and starts, stops or restarts what is needed.
+/// Applies a change from Settings and starts, stops or restarts what is needed. Secrets: absent
+/// keeps the saved one, `""` deletes it.
 pub async fn configure(st: &Shared, body: &Value) -> Result<Value> {
     let mut c = load();
     let before = c.clone();
@@ -244,35 +468,47 @@ pub async fn configure(st: &Shared, body: &Value) -> Result<Value> {
         c.keep_awake = v;
     }
     if let Some(m) = body.get("mode").and_then(|v| v.as_str()) {
-        if m != "quick" && m != "named" {
+        if !MODES.contains(&m) {
             bail!("modo desconocido");
         }
         c.mode = m.into();
     }
     if let Some(h) = body.get("hostname").and_then(|v| v.as_str()) {
-        let h = h
-            .trim()
-            .trim_start_matches("https://")
-            .trim_start_matches("http://")
-            .trim_end_matches('/')
-            .to_lowercase();
+        let h = clean_host(h);
         if !h.is_empty() && !valid_hostname(&h) {
             bail!("ese dominio no es válido");
         }
         c.hostname = h;
     }
-    if let Some(t) = body
-        .get("tunnel_token")
-        .and_then(|v| v.as_str())
-        .map(|t| t.trim())
-        .filter(|t| !t.is_empty())
-    {
+    if let Some(d) = body.get("ngrok_domain").and_then(|v| v.as_str()) {
+        let d = clean_host(d);
+        if !d.is_empty() && !valid_hostname(&d) {
+            bail!("ese dominio de ngrok no es válido");
+        }
+        c.ngrok_domain = d;
+    }
+    if let Some(t) = body.get("ngrok_authtoken").and_then(|v| v.as_str()) {
+        let t = t.trim();
+        // ngrok shows "ngrok config add-authtoken <token>": accept the whole command.
+        let t = t.split_whitespace().last().unwrap_or("");
+        if !t.is_empty()
+            && (t.len() < 20
+                || !t
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || "_-".contains(c)))
+        {
+            bail!("ese authtoken de ngrok no es válido");
+        }
+        c.ngrok_authtoken = t.into();
+    }
+    if let Some(t) = body.get("tunnel_token").and_then(|v| v.as_str()) {
         // Cloudflare shows "cloudflared service install <token>": accept the whole command.
-        let t = t.split_whitespace().last().unwrap_or(t);
-        if t.len() < 20
-            || !t
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || "_-=+/.".contains(c))
+        let t = t.split_whitespace().last().unwrap_or("");
+        if !t.is_empty()
+            && (t.len() < 20
+                || !t
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || "_-=+/.".contains(c)))
         {
             bail!("ese token de túnel no es válido");
         }
@@ -281,32 +517,39 @@ pub async fn configure(st: &Shared, body: &Value) -> Result<Value> {
     if let Some(v) = body.get("enabled").and_then(|v| v.as_bool()) {
         c.enabled = v;
     }
-    if c.enabled && c.mode == "named" && (c.hostname.is_empty() || c.tunnel_token.is_empty()) {
-        bail!("para un túnel con nombre hacen falta el dominio y el token del túnel");
+    if c.enabled {
+        if let Some(code) = missing(&c) {
+            if !before.enabled || body.get("enabled").is_some() {
+                // Turning it on without what it needs: keep it off and say why.
+                c.enabled = false;
+                save(&c)?;
+                bail!("{code}");
+            }
+        }
     }
     save(&c)?;
-    let restart = c.enabled
-        && (!before.enabled
-            || before.mode != c.mode
-            || before.hostname != c.hostname
-            || before.tunnel_token != c.tunnel_token
-            || before.keep_awake != c.keep_awake);
+    let tunnel_changed = before.mode != c.mode
+        || before.hostname != c.hostname
+        || before.tunnel_token != c.tunnel_token
+        || before.ngrok_authtoken != c.ngrok_authtoken
+        || before.ngrok_domain != c.ngrok_domain
+        || before.keep_awake != c.keep_awake;
     if !c.enabled && before.enabled {
         stop().await;
-    } else if restart {
+    } else if c.enabled && (!before.enabled || tunnel_changed) {
         start(st.clone()).await?;
     }
     if before.read_only != c.read_only {
         *mcp_cache().lock().await = None;
     }
-    Ok(public())
+    Ok(public().await)
 }
 
-pub fn regenerate() -> Result<Value> {
+pub async fn regenerate() -> Result<Value> {
     let mut c = load();
     c.token = new_token();
     save(&c)?;
-    Ok(public())
+    Ok(public().await)
 }
 
 /// Starts the remote MCP listener and the tunnel when remote access is on (at app start).
@@ -323,20 +566,28 @@ pub fn start_if_enabled(st: Shared) {
 pub async fn start(st: Shared) -> Result<()> {
     stop().await;
     listen(st).await?;
-    let exe = cloudflared_path()
-        .ok_or_else(|| anyhow!("falta cloudflared: tocá «Instalar cloudflared»"))?;
+    let c = load();
+    if let Some(code) = missing(&c) {
+        bail!("{code}");
+    }
     let generation = {
         let mut r = rt().lock().unwrap();
         r.generation += 1;
         r.error.clear();
         r.url = None;
+        r.action_url = None;
+        r.fatal = None;
+        r.logs.clear();
         r.generation
     };
-    let c = load();
-    if c.keep_awake {
+    if c.keep_awake && c.mode != "local" {
         keep_awake();
     }
-    tokio::spawn(supervise(exe, generation));
+    if c.mode != "local" {
+        let exe =
+            tool_path(&c.mode).ok_or_else(|| anyhow!("{}", missing(&c).unwrap_or("no_tool")))?;
+        tokio::spawn(supervise(exe, generation));
+    }
     Ok(())
 }
 
@@ -345,16 +596,31 @@ pub async fn stop() {
         let mut r = rt().lock().unwrap();
         r.generation += 1;
         r.url = None;
+        r.action_url = None;
         (r.tunnel.take(), r.awake.take())
     };
     for c in [tunnel, awake].into_iter().flatten() {
         let mut c = c;
+        #[cfg(unix)]
+        if let Some(pid) = c.id() {
+            // SIGTERM first: `tailscale funnel` removes its Funnel when it is asked to quit.
+            let _ = util::tokio_command("kill")
+                .args(["-TERM", &pid.to_string()])
+                .status()
+                .await;
+            if tokio::time::timeout(Duration::from_secs(3), c.wait())
+                .await
+                .is_ok()
+            {
+                continue;
+            }
+        }
         let _ = c.kill().await;
     }
 }
 
-/// Keeps cloudflared running while remote access is on: when it exits (the computer slept, the
-/// network dropped), it is opened again.
+/// Keeps the tunnel running while remote access is on: when it exits (the computer slept, the
+/// network dropped), it is opened again — unless it said retrying won't help.
 async fn supervise(exe: PathBuf, generation: u64) {
     let mut wait = 2;
     loop {
@@ -362,25 +628,19 @@ async fn supervise(exe: PathBuf, generation: u64) {
             return;
         }
         let c = load();
-        let mut cmd = util::tokio_command(&exe);
-        cmd.args(["tunnel", "--no-autoupdate"]);
-        if c.mode == "named" {
-            cmd.arg("run").env("TUNNEL_TOKEN", &c.tunnel_token);
-        } else {
-            cmd.args(["--url", &format!("http://127.0.0.1:{}", port())]);
-        }
-        cmd.stdout(std::process::Stdio::null())
+        let mut cmd = tunnel_command(&c, &exe);
+        cmd.stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())
             .stdin(std::process::Stdio::null())
             .kill_on_drop(true);
         let mut child = match cmd.spawn() {
             Ok(ch) => ch,
             Err(e) => {
-                rt().lock().unwrap().error = format!("no pude abrir cloudflared: {e}");
+                rt().lock().unwrap().error = format!("no pude abrir el túnel: {e}");
                 return;
             }
         };
-        let stderr = child.stderr.take();
+        let streams = (child.stdout.take(), child.stderr.take());
         let stale = {
             let mut r = rt().lock().unwrap();
             if r.generation != generation {
@@ -395,48 +655,72 @@ async fn supervise(exe: PathBuf, generation: u64) {
         if stale {
             return;
         }
-        log("[openblocks] cloudflared abierto");
-        if let Some(err) = stderr {
-            use tokio::io::AsyncBufReadExt;
-            let mut lines = tokio::io::BufReader::new(err).lines();
-            while let Ok(Some(l)) = lines.next_line().await {
-                if let Some(u) = quick_url(&l) {
-                    rt().lock().unwrap().url = Some(u);
-                    wait = 2;
-                }
-                if l.contains("Registered tunnel connection") && c.mode == "named" {
-                    rt().lock().unwrap().url = Some(format!("https://{}", c.hostname));
-                    wait = 2;
-                }
-                // Never keep the token in the log.
-                log(l.replace(&c.token, "•••"));
+        log(format!("[openblocks] túnel abierto ({})", c.mode));
+        let mode = c.mode.clone();
+        let token = c.token.clone();
+        let on_line = move |l: String| {
+            let mut r = rt().lock().unwrap();
+            if r.generation != generation {
+                return;
             }
-        }
+            if let Some(u) = url_in(&l, &mode) {
+                r.url = Some(u);
+                r.action_url = None;
+            } else if mode == "tailscale" {
+                if let Some(u) = https_in(&l).filter(|u| u.contains("login.tailscale.com")) {
+                    r.action_url = Some(u);
+                }
+            }
+            if mode == "named" && l.contains("Registered tunnel connection") {
+                r.url = Some(format!("https://{}", load().hostname));
+            }
+            if fatal_in(&l, &mode) {
+                r.fatal = Some(l.chars().take(300).collect());
+            }
+            drop(r);
+            // Never keep the token in the log.
+            log(l.replace(&token, "•••"));
+        };
+        let read = |s: Option<Box<dyn tokio::io::AsyncRead + Unpin + Send>>,
+                    f: Arc<dyn Fn(String) + Send + Sync>| async move {
+            use tokio::io::AsyncBufReadExt;
+            if let Some(s) = s {
+                let mut lines = tokio::io::BufReader::new(s).lines();
+                while let Ok(Some(l)) = lines.next_line().await {
+                    f(l);
+                }
+            }
+        };
+        let f: Arc<dyn Fn(String) + Send + Sync> = Arc::new(on_line);
+        let out = streams
+            .0
+            .map(|s| Box::new(s) as Box<dyn tokio::io::AsyncRead + Unpin + Send>);
+        let err = streams
+            .1
+            .map(|s| Box::new(s) as Box<dyn tokio::io::AsyncRead + Unpin + Send>);
+        tokio::join!(read(out, f.clone()), read(err, f));
         let child = rt().lock().unwrap().tunnel.take();
         if let Some(mut ch) = child {
             let _ = ch.wait().await;
         }
-        if rt().lock().unwrap().generation != generation {
+        let (current, fatal) = {
+            let r = rt().lock().unwrap();
+            (r.generation == generation, r.fatal.is_some())
+        };
+        if !current {
             return;
         }
         rt().lock().unwrap().url = None;
+        if fatal {
+            log("[openblocks] el túnel falló y reintentar solo no lo arregla: revisá la sesión o el token y tocá Reintentar");
+            return;
+        }
         log(format!(
-            "[openblocks] cloudflared se cerró; lo vuelvo a abrir en {wait} s"
+            "[openblocks] el túnel se cerró; lo vuelvo a abrir en {wait} s"
         ));
         tokio::time::sleep(Duration::from_secs(wait)).await;
         wait = (wait * 2).min(60);
     }
-}
-
-fn quick_url(line: &str) -> Option<String> {
-    let i = line.find("https://")?;
-    let rest = &line[i..];
-    let end = rest
-        .find(|c: char| c.is_whitespace() || c == '|' || c == '"')
-        .unwrap_or(rest.len());
-    let u = &rest[..end];
-    (u.ends_with(".trycloudflare.com") && !u.contains("api.trycloudflare.com"))
-        .then(|| u.to_string())
 }
 
 fn keep_awake() {
@@ -463,6 +747,88 @@ fn keep_awake() {
         None
     };
     rt().lock().unwrap().awake = child;
+}
+
+/// `initialize` + `tools/list` through the URL, as a cloud AI would do it.
+pub async fn selftest(url: &str) -> Value {
+    let fail = |code: &str, detail: String| json!({"ok": false, "code": code, "tools": 0, "detail": detail.chars().take(300).collect::<String>()});
+    if !(url.starts_with("https://") || url.starts_with("http://127.0.0.1:")) {
+        return fail("http", "not an https URL".into());
+    }
+    let c = match reqwest::Client::builder()
+        .timeout(Duration::from_secs(20))
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+    {
+        Ok(c) => c,
+        Err(e) => return fail("connect", e.to_string()),
+    };
+    let classify = |e: reqwest::Error| {
+        let m = format!("{e:?}");
+        let l = m.to_ascii_lowercase();
+        let code = if e.is_timeout() {
+            "timeout"
+        } else if l.contains("dns") || l.contains("resolve") || l.contains("lookup") {
+            "dns"
+        } else if l.contains("tls") || l.contains("certificate") {
+            "tls"
+        } else {
+            "connect"
+        };
+        fail(code, e.to_string())
+    };
+    let post = |body: Value| {
+        c.post(url)
+            .header("Accept", "application/json, text/event-stream")
+            .header("Content-Type", "application/json")
+            .body(body.to_string())
+            .send()
+    };
+    let check = |code: u16, body: &str| -> Option<Value> {
+        match code {
+            200..=299 => None,
+            404 => Some(fail("bad_token", format!("HTTP {code}"))),
+            502 | 503 | 504 | 530 => Some(fail("tunnel_down", format!("HTTP {code}"))),
+            300..=399 => Some(fail("redirect", format!("HTTP {code}"))),
+            _ => Some(fail("http", format!("HTTP {code}: {body}"))),
+        }
+    };
+    let init = json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+        "protocolVersion": "2025-06-18", "capabilities": {},
+        "clientInfo": {"name": "openblocks-selftest", "version": env!("CARGO_PKG_VERSION")}}});
+    let r = match post(init).await {
+        Ok(r) => r,
+        Err(e) => return classify(e),
+    };
+    let code = r.status().as_u16();
+    let body = r.text().await.unwrap_or_default();
+    if let Some(f) = check(code, &body) {
+        return f;
+    }
+    if serde_json::from_str::<Value>(&body)
+        .ok()
+        .and_then(|v| v.pointer("/result/serverInfo").cloned())
+        .is_none()
+    {
+        return fail("bad_body", body);
+    }
+    let r = match post(json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})).await {
+        Ok(r) => r,
+        Err(e) => return classify(e),
+    };
+    let code = r.status().as_u16();
+    let body = r.text().await.unwrap_or_default();
+    if let Some(f) = check(code, &body) {
+        return f;
+    }
+    match serde_json::from_str::<Value>(&body).ok().and_then(|v| {
+        v.pointer("/result/tools")
+            .and_then(|t| t.as_array())
+            .map(|a| a.len())
+    }) {
+        Some(n) => json!({"ok": true, "code": "", "tools": n, "detail": ""}),
+        None => fail("bad_body", body),
+    }
 }
 
 // ---------- the MCP listener ----------
@@ -716,4 +1082,62 @@ async fn install() -> Result<PathBuf> {
 
 fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn urls_from_tunnel_output() {
+        assert_eq!(
+            url_in(
+                "Available on the internet:\nhttps://pc.tail1234.ts.net:10000/",
+                "tailscale"
+            )
+            .as_deref(),
+            Some("https://pc.tail1234.ts.net:10000")
+        );
+        assert_eq!(
+            url_in("t=2026 lvl=info msg=\"started tunnel\" obj=tunnels name=command_line addr=http://127.0.0.1:47890 url=https://abc.ngrok-free.app", "ngrok").as_deref(),
+            Some("https://abc.ngrok-free.app")
+        );
+        assert_eq!(url_in("url=https://abc.ngrok-free.app", "ngrok"), None);
+        assert_eq!(
+            url_in(
+                "2026 INF |  https://quiet-river-1234.trycloudflare.com  |",
+                "quick"
+            )
+            .as_deref(),
+            Some("https://quiet-river-1234.trycloudflare.com")
+        );
+        assert_eq!(url_in("https://api.trycloudflare.com", "quick"), None);
+        assert_eq!(
+            url_in("https://www.cloudflare.com/website-terms/", "quick"),
+            None
+        );
+    }
+
+    #[test]
+    fn fatal_lines() {
+        assert!(fatal_in(
+            "ERROR:  authentication failed: ERR_NGROK_4018",
+            "ngrok"
+        ));
+        assert!(fatal_in("Logged out.", "tailscale"));
+        assert!(!fatal_in("Registered tunnel connection", "quick"));
+    }
+
+    #[test]
+    fn old_configs_keep_working() {
+        // 0.1.7 saved quick/named only and no read_only default: a missing field means read-only.
+        let c: Config =
+            serde_json::from_str(r#"{"token":"abc","enabled":true,"mode":"quick"}"#).unwrap();
+        assert!(c.read_only);
+        assert_eq!(c.mode, "quick");
+        let c: Config = serde_json::from_str(r#"{"token":"abc","read_only":false}"#).unwrap();
+        assert!(!c.read_only);
+        assert_eq!(Config::default().mode, "tailscale");
+        assert_eq!(clean_host(" https://MCP.example.com/ "), "mcp.example.com");
+    }
 }

@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>__OB_TITLE__</title>
+<style>
+__OB_BASE_CSS__
+body{max-width:none;padding:0;height:100vh;display:flex;flex-direction:column;overflow:hidden}
+.stage{flex:1;display:flex;align-items:center;justify-content:center;padding:clamp(10px,3vw,28px);min-height:0}
+.slide{width:min(100%,calc((100vh - 110px) * 16 / 9));aspect-ratio:16/9;background:var(--card);border:1px solid var(--line);border-radius:14px;box-shadow:var(--shadow);padding:clamp(16px,5%,56px);display:flex;flex-direction:column;overflow:auto;container-type:inline-size}
+.slide h2{font-size:clamp(18px,5cqw,40px);line-height:1.15;margin:0 0 .6em;letter-spacing:-.01em}
+.slide .body{font-size:clamp(13px,2.4cqw,22px);line-height:1.5}
+.slide .body li{margin:.25em 0}
+.slide.cover{justify-content:center;text-align:center;background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
+.slide.cover h2{font-size:clamp(22px,7cqw,56px)}
+.slide.cover .body{opacity:.9}
+.slide.section{justify-content:center}
+.slide.section h2{font-size:clamp(20px,6cqw,48px)}
+.cols{display:grid;grid-template-columns:1fr 1fr;gap:6%}
+.big{font-size:clamp(28px,10cqw,90px);font-weight:750;line-height:1;margin:.1em 0 .2em;color:var(--accent)}
+.notes{padding:0 24px 8px;color:var(--muted);font-size:13px;max-height:80px;overflow:auto}
+.ctrl{display:flex;gap:8px;align-items:center;padding:8px 16px 14px;justify-content:center;flex-wrap:wrap}
+.dots{display:flex;gap:5px;flex-wrap:wrap;justify-content:center}
+.dots button{width:9px;height:9px;border-radius:50%;border:0;background:var(--line);padding:0}
+.dots button.on{background:var(--accent)}
+@media print{body{height:auto;overflow:visible}.stage{display:block;padding:0}.slide{width:100%;page-break-after:always;break-after:page;box-shadow:none;margin:0 0 10px}.ctrl,.notes{display:none}.all .slide{display:flex!important}}
+</style>
+</head>
+<body>
+<script type="application/json" id="ob-data">__OB_DATA__</script>
+<div class="stage" id="stage"></div>
+<div class="notes" id="notes"></div>
+<div class="ctrl noprint">
+  <button type="button" class="btn" id="prev">←</button>
+  <div class="dots" id="dots"></div>
+  <button type="button" class="btn" id="next">→</button>
+  <span class="muted small" id="count"></span>
+  <button type="button" class="btn" id="print"></button>
+</div>
+<script>
+__OB_BASE_JS__
+var slides = [{ kind: "cover", title: DATA.title || "", body: DATA.subtitle || "" }].concat((DATA.slides || []).filter(function (s) { return s && (s.title || s.bullets || s.body); }));
+var at = Math.min(store("slides:" + DATA.title) || 0, slides.length - 1);
+document.title = DATA.title || document.title;
+function body(s) {
+  var h = "";
+  if (s.big) h += '<div class="big">' + esc(s.big) + "</div>";
+  if (s.body) h += md(s.body);
+  if (s.bullets && s.bullets.length) h += "<ul>" + s.bullets.map(function (b) { return "<li>" + inline(b) + "</li>"; }).join("") + "</ul>";
+  if (s.left || s.right) h += '<div class="cols"><div>' + md(s.left || "") + "</div><div>" + md(s.right || "") + "</div></div>";
+  return h;
+}
+function render(all) {
+  var stage = document.getElementById("stage");
+  stage.innerHTML = "";
+  stage.className = "stage" + (all ? " all" : "");
+  slides.forEach(function (s, i) {
+    var d = el('<section class="slide ' + (s.kind || "") + '"><h2></h2><div class="body"></div></section>');
+    d.querySelector("h2").textContent = s.title || "";
+    d.querySelector(".body").innerHTML = body(s);
+    if (!all && i !== at) d.style.display = "none";
+    stage.appendChild(d);
+  });
+  document.getElementById("notes").innerHTML = slides[at].notes ? md(slides[at].notes) : "";
+  document.getElementById("count").textContent = at + 1 + " / " + slides.length;
+  var dots = document.getElementById("dots");
+  dots.innerHTML = "";
+  slides.forEach(function (_, i) {
+    var b = el('<button type="button" aria-label="' + (i + 1) + '"></button>');
+    if (i === at) b.className = "on";
+    b.addEventListener("click", function () { go(i); });
+    dots.appendChild(b);
+  });
+  document.getElementById("prev").disabled = at === 0;
+  document.getElementById("next").disabled = at === slides.length - 1;
+}
+function go(i) { at = Math.max(0, Math.min(slides.length - 1, i)); store("slides:" + DATA.title, at); render(); }
+document.getElementById("prev").addEventListener("click", function () { go(at - 1); });
+document.getElementById("next").addEventListener("click", function () { go(at + 1); });
+document.getElementById("print").textContent = L("Imprimir / PDF", "Print / PDF");
+document.getElementById("print").addEventListener("click", function () { render(true); setTimeout(function () { window.print(); render(); }, 50); });
+document.addEventListener("keydown", function (e) {
+  if (e.key === "ArrowRight" || e.key === "PageDown" || e.key === " ") { e.preventDefault(); go(at + 1); }
+  if (e.key === "ArrowLeft" || e.key === "PageUp") { e.preventDefault(); go(at - 1); }
+});
+window.addEventListener("beforeprint", function () { render(true); });
+window.addEventListener("afterprint", function () { render(); });
+render();
+</script>
+</body>
+</html>

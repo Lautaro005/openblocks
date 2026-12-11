@@ -22,13 +22,14 @@ import {
   Star,
   FilePlus,
   FileText,
-  Globe,
   DownloadSimple,
   NotionLogo,
   FileZip,
   PaintBrush,
   Minus,
+  Plugs,
 } from "@phosphor-icons/react";
+import { OtherAiTab } from "./RemoteAccess";
 import { api, type Font, type ImportStatus } from "../lib/api";
 import { isMac, mod, useStore } from "../lib/store";
 import { t } from "../lib/i18n";
@@ -46,6 +47,7 @@ const TABS: [string, string, any][] = [
   ["import", "Importar", DownloadSimple],
   ["ai", "IA", Sparkle],
   ["family", "Familia WorkStudio", UsersThree],
+  ["otherai", "Usar con otra IA", Plugs],
   ["keys", "Atajos", Keyboard],
   ["about", "Acerca de", Info],
 ];
@@ -81,6 +83,7 @@ export function Settings() {
           {tab === "import" && <ImportTab />}
           {tab === "ai" && <AiTab />}
           {tab === "family" && <FamilyTab />}
+          {tab === "otherai" && <OtherAiTab />}
           {tab === "keys" && <Keys />}
           {tab === "about" && <About />}
         </div>
@@ -89,7 +92,7 @@ export function Settings() {
   );
 }
 
-function Row({ label, hint, children, stack }: { label: string; hint?: string; children: React.ReactNode; stack?: boolean }) {
+export function Row({ label, hint, children, stack }: { label: string; hint?: string; children: React.ReactNode; stack?: boolean }) {
   return (
     <div className={`set-row ${stack ? "stack" : ""}`}>
       <div className="set-label">
@@ -101,7 +104,7 @@ function Row({ label, hint, children, stack }: { label: string; hint?: string; c
   );
 }
 
-function Seg({ value, options, onChange }: { value: string; options: [string, string][]; onChange: (v: string) => void }) {
+export function Seg({ value, options, onChange }: { value: string; options: [string, string][]; onChange: (v: string) => void }) {
   return (
     <div className="seg">
       {options.map(([v, l]) => (
@@ -113,7 +116,7 @@ function Seg({ value, options, onChange }: { value: string; options: [string, st
   );
 }
 
-function Toggle({ on, onChange }: { on: boolean; onChange: (v: boolean) => void }) {
+export function Toggle({ on, onChange }: { on: boolean; onChange: (v: boolean) => void }) {
   return <button className={`toggle-sw ${on ? "on" : ""}`} onClick={() => onChange(!on)} role="switch" aria-checked={on} />;
 }
 
@@ -856,7 +859,7 @@ function AiTab() {
   );
 }
 
-function CopyCmd({ cmd }: { cmd: string }) {
+export function CopyCmd({ cmd }: { cmd: string }) {
   const [ok, setOk] = useState(false);
   return (
     <div className="cmd">
@@ -891,7 +894,6 @@ function FamilyTab() {
     ["lumina", "Lumina", "lumina", t("Tus reuniones y transcripciones. La pill Lumina del chat busca ahí.")],
     ["opencue", "OpenCue", "opencue", t("Tus agentes. Aparecen en el selector de modelos del chat y pueden recibir una página desde el menú ⋯.")],
   ];
-  const exe = "openblocks";
   return (
     <section>
       <h3>{t("Familia WorkStudio")}</h3>
@@ -940,131 +942,13 @@ function FamilyTab() {
           </div>
         );
       })}
-      <h4 className="set-sub">{t("OpenBlocks como servidor MCP")}</h4>
-      <Row label={t("Vaults que ofrece")} hint={t("Con «Todos», los agentes eligen el vault en cada herramienta.")}>
-        <Seg
-          value={st.settings.mcp_scope === "all" ? "all" : "current"}
-          options={[
-            ["current", t("El abierto")],
-            ["all", t("Todos")],
-          ]}
-          onChange={(v) => st.saveSettings({ mcp_scope: v })}
-        />
-      </Row>
-      <p className="muted xs">{t("Para que Claude Code, Codex, Cursor u OpenCue lean y editen tus vaults con las mismas herramientas que el chat:")}</p>
-      <CopyCmd cmd={`claude mcp add openblocks -- ${exe} mcp`} />
-      <CopyCmd cmd={`codex mcp add openblocks -- ${exe} mcp`} />
-      <CopyCmd cmd={`{"mcpServers": {"openblocks": {"command": "${exe}", "args": ["mcp"]}}}`} />
-      <p className="muted xs">{t("Sin opciones sigue lo elegido arriba. También: --all para todos los vaults, --vault <carpeta> para uno, --read-only para solo lectura.")}</p>
-      <RemoteCard />
-    </section>
-  );
-}
-
-function RemoteCard() {
-  const st = useStore();
-  const [r, setR] = useState<any>(null);
-  const [host, setHost] = useState("");
-  const [tun, setTun] = useState("");
-  const [busy, setBusy] = useState(false);
-  const load = () =>
-    api.remote().then((x) => {
-      setR(x);
-      setHost((h) => h || x.hostname || "");
-    });
-  useEffect(() => {
-    load();
-    const i = setInterval(load, 2500);
-    return () => clearInterval(i);
-  }, []);
-  if (!r) return null;
-  const set = async (patch: any) => {
-    setBusy(true);
-    try {
-      setR(await api.remoteSet(patch));
-    } catch (e: any) {
-      st.toast(e.message, "error");
-    } finally {
-      setBusy(false);
-    }
-  };
-  return (
-    <div className="fam-card remote">
-      <div className="fam-head">
-        <span className="fam-logo">
-          <Globe size={22} />
-        </span>
-        <div className="fam-title">
-          <b>{t("Acceso remoto por URL")}</b>
-          <span className={`status ${r.url ? "on" : r.enabled ? "idle" : "off"}`}>
-            {r.url ? t("Publicado") : r.enabled ? t("Conectando…") : t("Apagado")}
-          </span>
-        </div>
-        <div className="push" />
-        <Toggle on={r.enabled} onChange={(v) => !busy && set({ enabled: v })} />
-      </div>
-      <p className="fam-desc">{t("Publica el servidor MCP con un túnel de Cloudflare para usarlo desde agentes en la nube (Claude.ai, ChatGPT…) u otra compu. La URL lleva un token secreto: sin él, todo responde 404.")}</p>
-      {!r.cloudflared && (
-        <div className="fam-extra">
-          <span>{r.installing ? t("Instalando cloudflared…") : t("Hace falta cloudflared (se baja de Cloudflare y se verifica su SHA256).")}</span>
-          <button className="btn sm primary" disabled={r.installing} onClick={() => api.remoteInstall().then(load)}>
-            {t("Instalar cloudflared")}
-          </button>
-        </div>
-      )}
-      {r.url && <CopyCmd cmd={r.url} />}
-      {r.enabled && !r.url && !r.error && <p className="muted xs">{t("Abriendo el túnel…")}</p>}
-      {r.error && <p className="bad-text xs">{r.error}</p>}
-      <div className="remote-grid">
-        <Row label={t("Solo lectura")} hint={t("Los agentes remotos pueden buscar y leer, pero no cambiar nada.")}>
-          <Toggle on={r.read_only} onChange={(v) => set({ read_only: v })} />
-        </Row>
-        <Row label={t("Que la compu no se duerma")} hint={t("Mientras el acceso remoto está prendido.")}>
-          <Toggle on={r.keep_awake} onChange={(v) => set({ keep_awake: v })} />
-        </Row>
-        <Row label={t("Túnel")} hint={r.mode === "named" ? t("Un túnel de tu cuenta de Cloudflare, con tu dominio fijo.") : t("Sin cuenta: la URL cambia cada vez que se prende.")}>
-          <Seg
-            value={r.mode}
-            options={[
-              ["quick", t("Rápido")],
-              ["named", t("Con mi dominio")],
-            ]}
-            onChange={(v) => (v === "named" && !(r.hostname && r.has_tunnel_token) ? setR({ ...r, mode: v }) : set({ mode: v }))}
-          />
-        </Row>
-        {r.mode === "named" && (
-          <>
-            <Row label={t("Dominio")}>
-              <input className="input" placeholder="mcp.midominio.com" value={host} onChange={(e) => setHost(e.target.value)} />
-            </Row>
-            <Row label={t("Token del túnel")} hint={t("En Cloudflare → Zero Trust → Networks → Tunnels. Pegá el comando entero si querés.")}>
-              <input className="input" type="password" placeholder={r.has_tunnel_token ? "•••" : "eyJ…"} value={tun} onChange={(e) => setTun(e.target.value)} />
-            </Row>
-            <div className="tpl-actions">
-              <button className="btn sm primary" onClick={() => set({ mode: "named", hostname: host, ...(tun ? { tunnel_token: tun } : {}) }).then(() => setTun(""))}>
-                {t("Guardar túnel")}
-              </button>
-            </div>
-          </>
-        )}
-      </div>
-      <div className="tpl-actions">
-        <button
-          className="btn sm"
-          onClick={async () => {
-            if (confirm(t("¿Cambiar el token? La URL actual deja de funcionar al instante."))) setR(await api.remoteToken());
-          }}
-        >
-          <ArrowsClockwise size={14} /> {t("Cambiar el token")}
+      <p className="muted xs fam-more">
+        {t("Para usar OpenBlocks desde otra IA (Claude, ChatGPT, Codex…), en tu compu o por URL:")}{" "}
+        <button className="link" onClick={() => useStore.setState({ settingsTab: "otherai" })}>
+          {t("Usar con otra IA")}
         </button>
-        {r.enabled && (
-          <button className="btn sm ghost" onClick={() => api.remoteReconnect().then(setR).catch((e) => st.toast(e.message, "error"))}>
-            {t("Reconectar")}
-          </button>
-        )}
-        <span className="muted xs push">{t("Local: {u}", { u: `127.0.0.1:${r.port}` })}</span>
-      </div>
-    </div>
+      </p>
+    </section>
   );
 }
 

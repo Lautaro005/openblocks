@@ -225,6 +225,8 @@ export const useStore = create<State>((set, get) => ({
           set((s) => ({ external: { n: s.external.n + 1, paths: ev.paths } }));
         }
         if (ev.kind === "vault") get().refreshStatus();
+        // An agent wrote an artifact: run it hidden and tell the server what broke.
+        if (ev.kind === "probe" && ev.id && ev.path) import("./artifactBridge").then((m) => m.runProbe(ev.id, ev.path));
       } catch {}
     };
     get().loadModels();

@@ -71,6 +71,7 @@ struct PathQ {
     refresh: bool,
     download: bool,
     theme: String,
+    probe: String,
 }
 
 // ---------- guard ----------
@@ -602,9 +603,18 @@ async fn artifact_page(
         .to_string();
     let rel = q.path.clone();
     let theme = q.theme.clone();
-    let page = tokio::task::spawn_blocking(move || artifact::render(&v, &rel, &html, &theme))
-        .await
-        .map_err(|e| anyhow::anyhow!(e.to_string()))?;
+    let probe = q.probe.clone();
+    let page = tokio::task::spawn_blocking(move || {
+        artifact::render(
+            &v,
+            &rel,
+            &html,
+            &theme,
+            (!probe.is_empty()).then_some(probe.as_str()),
+        )
+    })
+    .await
+    .map_err(|e| anyhow::anyhow!(e.to_string()))?;
     let mut r = page.into_response();
     let h = r.headers_mut();
     h.insert(
@@ -619,6 +629,43 @@ async fn artifact_page(
             .map_err(|_| anyhow::anyhow!("csp"))?,
     );
     Ok(r)
+}
+
+/// What an artifact saved with `localStorage` (the app keeps it per artifact).
+async fn artifact_state_put(
+    State(st): State<Shared>,
+    Query(q): Query<PathQ>,
+    Json(b): Json<Value>,
+) -> R {
+    let v = vault(&st)?;
+    v.abs(&q.path)?;
+    artifact::save_state(&v, &q.path, &b)?;
+    Ok(Json(json!({"ok": true})))
+}
+
+/// The app's answer to a check that loaded the artifact hidden and clicked through it.
+async fn artifact_probe_done(
+    axum::extract::Path(id): axum::extract::Path<String>,
+    Json(b): Json<Value>,
+) -> R {
+    Ok(Json(
+        json!({"ok": crate::artifact_check::probe_done(&id, b)}),
+    ))
+}
+
+/// Checks an artifact (what the agents get from check_artifact), for the Check button.
+async fn artifact_check(State(st): State<Shared>, Query(q): Query<PathQ>) -> R {
+    let v = vault(&st)?;
+    let html = tokio::fs::read_to_string(v.abs(&q.path)?).await?;
+    let rel = q.path.clone();
+    let v2 = v.clone();
+    let issues =
+        tokio::task::spawn_blocking(move || crate::artifact_check::check(Some(&v2), &rel, &html))
+            .await
+            .map_err(|e| anyhow::anyhow!(e.to_string()))?;
+    // Also run it in this window (hidden), clicking through it.
+    let probe = crate::artifact_check::probe(&q.path).await;
+    Ok(Json(json!({"issues": issues, "probe": probe})))
 }
 
 /// The spreadsheets an artifact uses, and where each one is in the vault.
@@ -868,9 +915,14 @@ async fn templates(State(st): State<Shared>) -> R {
 
 async fn events(State(st): State<Shared>) -> Sse<impl Stream<Item = Result<SseEvent, Infallible>>> {
     let rx = st.events.subscribe();
-    let s = BroadcastStream::new(rx)
+    let files = BroadcastStream::new(rx)
         .filter_map(|e| e.ok())
-        .map(|e| Ok(SseEvent::default().data(serde_json::to_string(&e).unwrap_or_default())));
+        .map(|e| serde_json::to_string(&e).unwrap_or_default());
+    // Artifact checks: the open window loads the artifact hidden and reports back.
+    let probes = BroadcastStream::new(crate::artifact_check::probes().subscribe())
+        .filter_map(|e| e.ok())
+        .map(|v| v.to_string());
+    let s = files.merge(probes).map(|d| Ok(SseEvent::default().data(d)));
     Sse::new(s).keep_alive(KeepAlive::default())
 }
 
@@ -1332,7 +1384,7 @@ async fn quit() -> R {
 // ---------- remote MCP and local models ----------
 
 async fn remote_get() -> R {
-    Ok(Json(crate::remote::public()))
+    Ok(Json(crate::remote::public().await))
 }
 
 async fn remote_put(State(st): State<Shared>, Json(b): Json<Value>) -> R {
@@ -1340,17 +1392,23 @@ async fn remote_put(State(st): State<Shared>, Json(b): Json<Value>) -> R {
 }
 
 async fn remote_token() -> R {
-    Ok(Json(crate::remote::regenerate()?))
+    Ok(Json(crate::remote::regenerate().await?))
 }
 
 async fn remote_install() -> R {
     crate::remote::install_start();
-    ok()
+    Ok(Json(json!({"ok": true})))
 }
 
 async fn remote_reconnect(State(st): State<Shared>) -> R {
     crate::remote::start(st).await?;
-    Ok(Json(crate::remote::public()))
+    Ok(Json(crate::remote::public().await))
+}
+
+/// `initialize` + `tools/list` through the public URL, like a cloud AI would.
+async fn remote_test(Json(b): Json<Value>) -> R {
+    let url = b["url"].as_str().unwrap_or("").to_string();
+    Ok(Json(crate::remote::selftest(&url).await))
 }
 
 async fn local_get() -> R {
@@ -1400,6 +1458,9 @@ pub fn router(st: Shared, port: u16) -> Router {
         .route("/api/preview", get(preview_h))
         .route("/api/artifact", get(artifact_page))
         .route("/api/artifact/info", get(artifact_info))
+        .route("/api/artifact/state", put(artifact_state_put))
+        .route("/api/artifact/check", get(artifact_check))
+        .route("/api/artifact/probe/{id}", post(artifact_probe_done))
         .route("/api/artifact/data", put(artifact_data))
         .route("/api/sheet", get(sheet_get).put(sheet_put))
         .route("/api/text", put(text_put))
@@ -1439,6 +1500,7 @@ pub fn router(st: Shared, port: u16) -> Router {
         .route("/api/remote/token", post(remote_token))
         .route("/api/remote/install", post(remote_install))
         .route("/api/remote/reconnect", post(remote_reconnect))
+        .route("/api/remote/test", post(remote_test))
         .route("/api/local", get(local_get))
         .route("/api/local/download", post(local_download))
         .route("/api/import", get(import_status))
