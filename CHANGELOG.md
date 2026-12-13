@@ -2,6 +2,27 @@
 
 All notable changes to OpenBlocks. Dates are YYYY-MM-DD.
 
+## [0.1.9] — 2026-12-13
+
+### Changed
+- **llama.cpp models use the context you set in the Llama app.** A model the Llama app (or a `llama-server` in router
+  mode) offers is now loaded through the app (`POST /models/load`), so it starts with the context and options you gave
+  it there, as AI WorkStudio does. OpenBlocks then reads back the context the model really got (`/props?model=…`, what
+  the router measured, or its `-c`), and the chat measures and summarizes against that number. Before, a router
+  answered OpenBlocks' question about the context with an error and every llama.cpp model was treated as if it could
+  only read 8k tokens. While the model loads, the chat shows "Loaded the model in llama.cpp".
+- A GGUF file that the Llama app is already serving is chatted with through the app (with its settings) instead of
+  starting OpenBlocks' own copy with a fixed context.
+
+### New
+- **Hover the context ring** in the AI chat to see the tokens used and the total the model can read, a bar with the
+  point where the conversation autocompacts, and how much is left before that. It also opens with the keyboard or a
+  tap.
+
+### Fixed
+- A long error in the AI chat (paths, URLs, a server's JSON) no longer makes the card scroll sideways and hide the
+  **Retry** button: the text wraps and scrolls down, and the button always stays in view.
+
 ## [0.1.8] — 2026-12-10
 
 ### New

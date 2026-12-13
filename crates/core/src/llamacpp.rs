@@ -89,21 +89,25 @@ async fn models_at(base: &str, key: &str) -> Option<Vec<String>> {
     )
 }
 
-fn cache() -> &'static Mutex<Option<(Instant, String, Vec<String>)>> {
-    static C: Mutex<Option<(Instant, String, Vec<String>)>> = Mutex::new(None);
+type Found = (Instant, String, String, Vec<String>);
+
+fn cache() -> &'static Mutex<Option<Found>> {
+    static C: Mutex<Option<Found>> = Mutex::new(None);
     &C
 }
 
-/// The first llama.cpp server that answers, with its chat models. Remembered for 5 seconds.
+/// The first llama.cpp server that answers, with its chat models. Remembered for 5 seconds (for
+/// the same addresses: changing the one in Settings looks again).
 pub async fn server(s: &Settings) -> Option<(String, Vec<String>)> {
-    if let Some((t, b, m)) = cache().lock().unwrap().as_ref() {
-        if t.elapsed() < Duration::from_secs(5) {
+    let where_ = candidates(s).join(",");
+    if let Some((t, w, b, m)) = cache().lock().unwrap().as_ref() {
+        if t.elapsed() < Duration::from_secs(5) && *w == where_ {
             return Some((b.clone(), m.clone()));
         }
     }
     for base in candidates(s) {
         if let Some(models) = models_at(&base, &s.ai.llamacpp_key).await {
-            *cache().lock().unwrap() = Some((Instant::now(), base.clone(), models.clone()));
+            *cache().lock().unwrap() = Some((Instant::now(), where_, base.clone(), models.clone()));
             return Some((base, models));
         }
     }
@@ -123,6 +127,188 @@ pub async fn chat_base(s: &Settings) -> anyhow::Result<(String, String)> {
         String::new()
     };
     Ok((format!("{base}/v1"), key))
+}
+
+// ---------- loading a model the way the Llama app is set up ----------
+
+fn long_client(secs: u64) -> reqwest::Client {
+    reqwest::Client::builder()
+        .timeout(Duration::from_secs(secs))
+        .no_proxy()
+        .build()
+        .unwrap_or_default()
+}
+
+fn authed(r: reqwest::RequestBuilder, base: &str, key: &str) -> reqwest::RequestBuilder {
+    if !key.is_empty() && is_loopback(base) {
+        r.bearer_auth(key)
+    } else {
+        r
+    }
+}
+
+/// What a router-mode `llama-server` (the Llama app, WorkStudio's llama.cpp) says about one model
+/// in `GET /models`: its status and the arguments it runs with. `None` when the server is not a
+/// router (it was started with one model) or doesn't list it.
+async fn router_entry(base: &str, key: &str, model: &str) -> Option<Value> {
+    let r = authed(client().get(format!("{base}/models")), base, key)
+        .send()
+        .await
+        .ok()?;
+    if !r.status().is_success() {
+        return None;
+    }
+    let v: Value = r.json().await.ok()?;
+    v["data"]
+        .as_array()?
+        .iter()
+        .find(|m| m["id"].as_str() == Some(model) && m["status"].is_object())
+        .cloned()
+}
+
+/// The context size in a model's launch arguments (`-c 32768`, `--ctx-size=32768`, `-ctx 4096`).
+/// 0 means "the model's own maximum", which is not a number we can use.
+pub fn ctx_from_args(args: &[Value]) -> Option<usize> {
+    let args: Vec<&str> = args.iter().filter_map(|a| a.as_str()).collect();
+    let flags = ["-c", "-ctx", "--ctx-size", "--ctx_size"];
+    for (i, a) in args.iter().enumerate() {
+        let val = if flags.contains(a) {
+            args.get(i + 1).copied()
+        } else {
+            flags.iter().find_map(|f| a.strip_prefix(&format!("{f}=")))
+        };
+        if let Some(n) = val.and_then(|v| v.trim().parse::<usize>().ok()) {
+            if n >= 1_024 {
+                return Some(n);
+            }
+        }
+    }
+    None
+}
+
+/// The context a running model was loaded with: `/props` (`?model=` in router mode), then what
+/// the router measured once it loaded (`memory.effective.n_ctx`), then its launch arguments.
+async fn loaded_ctx(base: &str, key: &str, model: &str, entry: Option<&Value>) -> Option<usize> {
+    let props = |url: String| async move {
+        let r = authed(client().get(url), base, key).send().await.ok()?;
+        if !r.status().is_success() {
+            return None;
+        }
+        let v: Value = r.json().await.ok()?;
+        v["default_generation_settings"]["n_ctx"]
+            .as_u64()
+            .or(v["n_ctx"].as_u64())
+            .map(|n| n as usize)
+            .filter(|n| *n >= 1_024)
+    };
+    let enc = percent_encoding::utf8_percent_encode(model, percent_encoding::NON_ALPHANUMERIC);
+    // `autoload=false`: reading the size never loads a model by itself.
+    if let Some(n) = props(format!("{base}/props?model={enc}&autoload=false")).await {
+        return Some(n);
+    }
+    if entry.is_none() {
+        if let Some(n) = props(format!("{base}/props")).await {
+            return Some(n);
+        }
+    }
+    let e = entry?;
+    e["memory"]["effective"]["n_ctx"]
+        .as_u64()
+        .map(|n| n as usize)
+        .filter(|n| *n >= 1_024)
+        .or_else(|| ctx_from_args(e["status"]["args"].as_array()?))
+}
+
+/// A `llamacpp:` model ready to chat with (see [`prepare`]).
+pub struct Ready {
+    /// OpenAI-compatible API (`…/v1`).
+    pub base: String,
+    pub key: String,
+    /// The model's context window, when the server says it.
+    pub window: Option<usize>,
+}
+
+/// A `llamacpp:` model ready to chat with, as the Llama app is set up: in router mode the model is
+/// loaded through the app (`POST /models/load`), so it starts with the context and options the
+/// user gave it there (its preset), never with a size OpenBlocks picks. Then the context it really
+/// got is read back, so the chat measures and summarizes against it. `on_load` is called once
+/// when the model has to be loaded first (it can take a while).
+pub async fn prepare(
+    s: &Settings,
+    model: &str,
+    mut on_load: impl FnMut(),
+) -> anyhow::Result<Ready> {
+    let en = s.english();
+    let (base, key) = chat_base(s).await?;
+    let root = base.trim_end_matches("/v1").to_string();
+    let mut entry = router_entry(&root, &key, model).await;
+    if let Some(e) = &entry {
+        let status = e["status"]["value"].as_str().unwrap_or("").to_string();
+        if !matches!(status.as_str(), "loaded" | "sleeping") {
+            on_load();
+            if status != "loading" {
+                let r = authed(
+                    long_client(60).post(format!("{root}/models/load")),
+                    &root,
+                    &key,
+                )
+                .json(&serde_json::json!({ "model": model }))
+                .send()
+                .await
+                .map_err(|e| {
+                    if en {
+                        anyhow::anyhow!("llama.cpp couldn't load {model}: {e}")
+                    } else {
+                        anyhow::anyhow!("llama.cpp no pudo cargar {model}: {e}")
+                    }
+                })?;
+                // Already loading or loaded (another app asked first) is fine.
+                if !r.status().is_success() && r.status().as_u16() != 400 {
+                    let body = r.text().await.unwrap_or_default();
+                    let body = util::clip(&body, 300);
+                    if en {
+                        anyhow::bail!("llama.cpp couldn't load {model}: {body}");
+                    }
+                    anyhow::bail!("llama.cpp no pudo cargar {model}: {body}");
+                }
+            }
+            let started = Instant::now();
+            loop {
+                tokio::time::sleep(Duration::from_millis(600)).await;
+                let now = router_entry(&root, &key, model).await;
+                let st = now
+                    .as_ref()
+                    .and_then(|e| e["status"]["value"].as_str())
+                    .unwrap_or("")
+                    .to_string();
+                if matches!(st.as_str(), "loaded" | "sleeping") {
+                    entry = now;
+                    break;
+                }
+                if now
+                    .as_ref()
+                    .is_some_and(|e| e["status"]["failed"].as_bool() == Some(true))
+                {
+                    if en {
+                        anyhow::bail!(
+                            "llama.cpp couldn't load {model} (it closed while starting). Check its settings in the Llama app: the context may be larger than what fits in memory."
+                        );
+                    }
+                    anyhow::bail!(
+                        "llama.cpp no pudo cargar {model} (se cerró al arrancar). Revisá su configuración en la app Llama: quizás el contexto es más grande de lo que entra en la memoria."
+                    );
+                }
+                if started.elapsed() > Duration::from_secs(600) {
+                    if en {
+                        anyhow::bail!("llama.cpp took more than 10 minutes to load {model}");
+                    }
+                    anyhow::bail!("llama.cpp tardó más de 10 minutos en cargar {model}");
+                }
+            }
+        }
+    }
+    let window = loaded_ctx(&root, &key, model, entry.as_ref()).await;
+    Ok(Ready { base, key, window })
 }
 
 // ---------- model files ----------
@@ -372,6 +558,107 @@ mod tests {
         let p = files[0].path.to_string_lossy().into_owned();
         assert!(file_for(&s, &p).is_some());
         assert!(file_for(&s, "/etc/passwd").is_none());
+    }
+
+    #[test]
+    fn reads_the_context_from_launch_arguments() {
+        let a = |v: &[&str]| -> Vec<Value> { v.iter().map(|x| Value::from(*x)).collect() };
+        assert_eq!(
+            ctx_from_args(&a(&["llama-server", "-c", "32768"])),
+            Some(32768)
+        );
+        assert_eq!(
+            ctx_from_args(&a(&["llama-server", "-ctx", "4096"])),
+            Some(4096)
+        );
+        assert_eq!(
+            ctx_from_args(&a(&["--ctx-size=65536", "--jinja"])),
+            Some(65536)
+        );
+        // 0 = the model's own maximum: unknown here.
+        assert_eq!(ctx_from_args(&a(&["llama-server", "-c", "0"])), None);
+        assert_eq!(ctx_from_args(&a(&["llama-server", "--jinja"])), None);
+    }
+
+    /// A router-mode llama-server (the Llama app): the model starts unloaded, OpenBlocks asks the
+    /// router to load it (so the app's own settings apply) and reads back the context it got.
+    #[tokio::test]
+    async fn loads_through_the_router_and_reads_its_context() {
+        use axum::{
+            extract::{Query, State},
+            routing::{get, post},
+            Json, Router,
+        };
+        use std::sync::{
+            atomic::{AtomicBool, AtomicUsize, Ordering},
+            Arc,
+        };
+        #[derive(Clone, Default)]
+        struct S {
+            loaded: Arc<AtomicBool>,
+            loads: Arc<AtomicUsize>,
+        }
+        let st = S::default();
+        let app = Router::new()
+            .route(
+                "/v1/models",
+                get(|| async { Json(serde_json::json!({"data": [{"id": "org/qwen3-GGUF:Q4_K_M"}]})) }),
+            )
+            .route(
+                "/models",
+                get(|State(s): State<S>| async move {
+                    let v = if s.loaded.load(Ordering::SeqCst) { "loaded" } else { "unloaded" };
+                    Json(serde_json::json!({"data": [{"id": "org/qwen3-GGUF:Q4_K_M",
+                        "status": {"value": v, "args": ["llama-server", "-c", "8192"]}}]}))
+                }),
+            )
+            .route(
+                "/models/load",
+                post(|State(s): State<S>| async move {
+                    s.loads.fetch_add(1, Ordering::SeqCst);
+                    s.loaded.store(true, Ordering::SeqCst);
+                    Json(serde_json::json!({"success": true}))
+                }),
+            )
+            .route(
+                "/props",
+                get(
+                    |State(s): State<S>, Query(q): Query<std::collections::HashMap<String, String>>| async move {
+                        // Router mode: without ?model= it answers 400, and an unloaded model has no props.
+                        if q.get("model").map(String::as_str) != Some("org/qwen3-GGUF:Q4_K_M")
+                            || !s.loaded.load(Ordering::SeqCst)
+                        {
+                            return (axum::http::StatusCode::BAD_REQUEST, Json(serde_json::json!({})));
+                        }
+                        (
+                            axum::http::StatusCode::OK,
+                            Json(serde_json::json!({"default_generation_settings": {"n_ctx": 32768}})),
+                        )
+                    },
+                ),
+            )
+            .with_state(st.clone());
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = l.local_addr().unwrap().port();
+        tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+        let mut s = Settings::default();
+        s.ai.llamacpp_url = format!("http://127.0.0.1:{port}");
+        let mut asked = 0;
+        let r = prepare(&s, "org/qwen3-GGUF:Q4_K_M", || asked += 1)
+            .await
+            .unwrap();
+        assert_eq!(asked, 1);
+        assert_eq!(st.loads.load(Ordering::SeqCst), 1);
+        assert_eq!(r.base, format!("http://127.0.0.1:{port}/v1"));
+        // The context the app loaded it with, not a size of ours.
+        assert_eq!(r.window, Some(32768));
+        // Already loaded: nothing to load again.
+        let r = prepare(&s, "org/qwen3-GGUF:Q4_K_M", || asked += 1)
+            .await
+            .unwrap();
+        assert_eq!(asked, 1);
+        assert_eq!(st.loads.load(Ordering::SeqCst), 1);
+        assert_eq!(r.window, Some(32768));
     }
 
     #[tokio::test]
