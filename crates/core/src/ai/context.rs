@@ -81,13 +81,26 @@ pub async fn local_openai_ctx(base: &str, model: &str) -> usize {
     }
     let c = client();
     let mut found: Option<usize> = None;
-    // llama-server (the Llama app, our own, Lumina's).
-    if let Ok(r) = c.get(format!("{root}/props")).send().await {
-        if let Ok(v) = r.json::<Value>().await {
-            found = v["default_generation_settings"]["n_ctx"]
-                .as_u64()
-                .or(v["n_ctx"].as_u64())
-                .map(|n| n as usize);
+    // llama-server (the Llama app, our own, Lumina's). A router answers `/props` only with
+    // `?model=` (400 otherwise), so ask for the model first.
+    let enc = percent_encoding::utf8_percent_encode(model, percent_encoding::NON_ALPHANUMERIC);
+    for url in [
+        format!("{root}/props?model={enc}&autoload=false"),
+        format!("{root}/props"),
+    ] {
+        if let Ok(r) = c.get(url).send().await {
+            if !r.status().is_success() {
+                continue;
+            }
+            if let Ok(v) = r.json::<Value>().await {
+                found = v["default_generation_settings"]["n_ctx"]
+                    .as_u64()
+                    .or(v["n_ctx"].as_u64())
+                    .map(|n| n as usize);
+            }
+        }
+        if found.is_some() {
+            break;
         }
     }
     // LM Studio.

@@ -2215,17 +2215,36 @@ body.resizing-side iframe {
 }
 .msg-error {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-start;
   gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
   padding: 9px 11px;
   border-radius: 9px;
   background: color-mix(in srgb, var(--bad) 8%, transparent);
   color: var(--bad);
   font-size: 13px;
 }
+.msg-error > svg {
+  flex: none;
+  margin-top: 1px;
+}
+/* Long errors (paths, URLs, JSON from a server) wrap and scroll down, never sideways: the
+   Retry button always stays in view. */
 .msg-error span {
-  flex: 1;
+  flex: 1 1 160px;
+  min-width: 0;
+  max-height: 14em;
+  overflow-y: auto;
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+.msg-error .btn {
+  flex: none;
+  margin-left: auto;
 }
 .msg-actions {
   display: flex;
@@ -2454,6 +2473,76 @@ body.resizing-side iframe {
   height: 26px;
   flex: none;
   cursor: help;
+}
+.ctx-meter:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+  border-radius: 50%;
+}
+.ctx-pop {
+  position: fixed;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 250px;
+  max-width: calc(100vw - 16px);
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--card);
+  color: var(--ink-2);
+  box-shadow: var(--shadow);
+  font-size: 12px;
+  line-height: 1.4;
+  cursor: default;
+  pointer-events: none;
+  white-space: normal;
+}
+.ctx-pop-title {
+  font-weight: 600;
+  color: var(--ink);
+}
+.ctx-pop-nums b {
+  font-weight: 600;
+  color: var(--ink);
+}
+.ctx-pop-pct {
+  color: var(--ink-4);
+}
+.ctx-pop-bar {
+  position: relative;
+  height: 5px;
+  border-radius: 3px;
+  background: var(--line);
+}
+.ctx-pop-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: 3px;
+  background: var(--ink-4);
+}
+.ctx-meter.mid .ctx-pop-fill {
+  background: var(--marker);
+}
+.ctx-meter.high .ctx-pop-fill {
+  background: var(--accent);
+}
+.ctx-pop-mark {
+  position: absolute;
+  top: -3px;
+  bottom: -3px;
+  width: 2px;
+  margin-left: -1px;
+  border-radius: 1px;
+  background: var(--ink);
+}
+.ctx-pop-info {
+  color: var(--ink-2);
+}
+.ctx-pop-sub {
+  color: var(--ink-4);
+  font-size: 11px;
 }
 .ctx-meter circle {
   fill: none;
@@ -6077,7 +6166,7 @@ body.marquee-on iframe {
   padding: 7px 10px;
   border-radius: 8px;
   text-align: left;
-  color: var(--ink-2, var(--ink));
+  color: var(--ink-2);
 }
 .fam-row b {
   font-size: 13.5px;

@@ -533,6 +533,8 @@ struct Route {
     base: String,
     key: String,
     agent: Option<family::AgentProfile>,
+    /// The context window when the server already said it (llama.cpp after loading the model).
+    window: Option<usize>,
 }
 
 fn is_loopback(url: &str) -> bool {
@@ -549,6 +551,7 @@ fn route(s: &Settings, model: &str) -> Result<Route> {
         base: base.trim_end_matches('/').to_string(),
         key: key.to_string(),
         agent: None,
+        window: None,
     };
     Ok(match provider {
         "ollama" => r("ollama", &s.ai.ollama_url, ""),
@@ -614,6 +617,7 @@ fn route(s: &Settings, model: &str) -> Result<Route> {
                 base: base.trim_end_matches('/').to_string(),
                 key,
                 agent: Some(p),
+                window: None,
             }
         }
         p => bail!("proveedor desconocido: {p}"),
@@ -622,19 +626,26 @@ fn route(s: &Settings, model: &str) -> Result<Route> {
 
 /// Models that run on this computer and need starting or finding first: the local Gemma 4, a
 /// llama.cpp server (the Llama app) and GGUF files run with our own llama-server.
-async fn resolve(s: &Settings, r: &mut Route) -> Result<()> {
+async fn resolve(s: &Settings, r: &mut Route, mut on_load: impl FnMut()) -> Result<()> {
     match r.kind {
         "local" => {
             r.base = crate::localai::chat_base().await?;
             r.kind = "openai";
         }
-        "llamacpp" => {
-            let (base, key) = crate::llamacpp::chat_base(s).await?;
-            r.base = base;
-            r.key = key;
-            r.kind = "openai";
-        }
         "gguf" => {
+            // The Llama app (or a llama-server) serving this same file: use it, with the context
+            // the user set there, instead of starting our own copy.
+            if let Some((_, served)) = crate::llamacpp::server(s).await {
+                let key = crate::llamacpp::model_key(&r.model);
+                if let Some(id) = served
+                    .into_iter()
+                    .find(|m| crate::llamacpp::model_key(m) == key)
+                {
+                    r.model = id;
+                    r.kind = "llamacpp";
+                    return Box::pin(resolve(s, r, on_load)).await;
+                }
+            }
             let s2 = s.clone();
             let path = r.model.clone();
             let f = tokio::task::spawn_blocking(move || crate::llamacpp::file_for(&s2, &path))
@@ -647,6 +658,14 @@ async fn resolve(s: &Settings, r: &mut Route) -> Result<()> {
             r.base = crate::localai::gguf_base(&f).await?;
             // llama-server answers for the one model it loaded, whatever the name.
             r.model = f.name;
+            r.kind = "openai";
+        }
+        "llamacpp" => {
+            // Loaded through the app, so it starts with the context the user configured there.
+            let ready = crate::llamacpp::prepare(s, &r.model, &mut on_load).await?;
+            r.base = ready.base;
+            r.key = ready.key;
+            r.window = ready.window;
             r.kind = "openai";
         }
         _ => {}
@@ -1094,7 +1113,23 @@ async fn run_model(
         }
         texts.push(t.unwrap_or_default());
     }
-    resolve(s, &mut r).await?;
+    let mut loading = false;
+    let shown = r
+        .model
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(&r.model)
+        .to_string();
+    let resolved = resolve(s, &mut r, || {
+        // The Llama app loads the model with its own settings: it can take a while.
+        loading = true;
+        run.tool("load_model", &json!({"name": shown}));
+    })
+    .await;
+    if loading {
+        run.tool_done(resolved.is_ok(), "");
+    }
+    resolved?;
     let ctx = tools::Ctx {
         vault: v.clone(),
         settings: s.clone(),
@@ -1149,7 +1184,10 @@ async fn run_model(
             providers::codex_cli(run, v, &ctx, &r.model, &sys, &transcript(prior, text)).await
         }
         _ => {
-            let window = context::window(r.kind, &r.base, &r.model).await;
+            let window = match r.window {
+                Some(w) => w,
+                None => context::window(r.kind, &r.base, &r.model).await,
+            };
             let scale = context::scale(window);
             let local = r.kind == "ollama" || util::is_loopback_url(&r.base);
             // Small local models often don't search, or search badly: look up what the user's
@@ -1410,7 +1448,7 @@ pub async fn inline(
         bail!("elegí un modelo de IA en Ajustes → IA");
     }
     let mut r = route(&s, &model)?;
-    resolve(&s, &mut r).await?;
+    resolve(&s, &mut r, || {}).await?;
     let lang = if s.english() {
         "Use the language of the text (default English)."
     } else {

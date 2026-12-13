@@ -50,6 +50,7 @@ type Msg = {
 type Attached = { id?: string; name: string; size: number; readable?: boolean; uploading?: boolean; error?: string };
 
 const TOOL_LABEL: Record<string, string> = {
+  load_model: "Cargó el modelo en llama.cpp",
   search_pages: "Buscó en el vault",
   find_by_name: "Buscó por nombre",
   read_page: "Leyó una página",
@@ -505,29 +506,78 @@ export function AiPanel() {
   );
 }
 
-/** How full the model's context is. When it fills up, the earlier messages get summarized. */
+/** Room the backend keeps for the answer: when the conversation passes the rest, it autocompacts. */
+export function ctxReserve(window: number) {
+  return Math.min(8192, Math.max(768, Math.floor(window / 5)));
+}
+
+/** How full the model's context is. On hover (or tap): used and total, and when it autocompacts. */
 function ContextMeter({ used, window }: { used: number; window: number }) {
   const pct = Math.max(0, Math.min(1, used / Math.max(1, window)));
   const r = 6.5;
   const c = 2 * Math.PI * r;
   const k = (n: number) => (n >= 10000 ? Math.round(n / 1000) + "k" : (n / 1000).toFixed(1) + "k");
-  const level = pct > 0.85 ? "high" : pct > 0.6 ? "mid" : "low";
+  const limit = Math.max(0, window - ctxReserve(window));
+  const limitPct = limit / Math.max(1, window);
+  const left = Math.max(0, limit - used);
+  const level = used >= limit * 0.9 ? "high" : pct > 0.6 ? "mid" : "low";
+  const ref = useRef<HTMLSpanElement>(null);
+  const [pos, setPos] = useState<{ bottom: number; right: number } | null>(null);
+  const show = () => {
+    const b = ref.current?.getBoundingClientRect();
+    if (!b) return;
+    // Above the ring, right-aligned with it, never past the window's edges.
+    const right = Math.max(8, Math.min(window_.innerWidth - b.right - 12, window_.innerWidth - 268));
+    setPos({ bottom: window_.innerHeight - b.top + 8, right });
+  };
+  const hide = () => setPos(null);
   return (
     <span
+      ref={ref}
       className={`ctx-meter ${level}`}
-      title={t("Contexto usado: {u} de {w} tokens ({p}%). Cuando se llena, resumo los mensajes anteriores para seguir.", {
-        u: k(used),
-        w: k(window),
-        p: Math.round(pct * 100),
-      })}
+      tabIndex={0}
+      role="button"
+      aria-label={t("Contexto usado: {u} de {w} tokens", { u: k(used), w: k(window) })}
+      onMouseEnter={show}
+      onMouseLeave={hide}
+      onFocus={show}
+      onBlur={hide}
+      onClick={() => (pos ? hide() : show())}
     >
       <svg width="16" height="16" viewBox="0 0 16 16">
         <circle cx="8" cy="8" r={r} className="ctx-meter-track" />
         <circle cx="8" cy="8" r={r} className="ctx-meter-fill" strokeDasharray={`${c * pct} ${c}`} transform="rotate(-90 8 8)" />
       </svg>
+      {pos && (
+        <span className="ctx-pop" role="tooltip" style={{ bottom: pos.bottom, right: pos.right }}>
+          <span className="ctx-pop-title">{t("Contexto del modelo")}</span>
+          <span className="ctx-pop-nums">
+            <b>{k(used)}</b> {t("de")} <b>{k(window)}</b> {t("tokens")} <span className="ctx-pop-pct">({Math.round(pct * 100)}%)</span>
+          </span>
+          <span className="ctx-pop-bar">
+            <span className="ctx-pop-fill" style={{ width: `${pct * 100}%` }} />
+            <span className="ctx-pop-mark" style={{ left: `${limitPct * 100}%` }} />
+          </span>
+          <span className="ctx-pop-info">
+            {left > 0
+              ? t("Autocompact: al llegar a ~{l} tokens ({lp}%) resumo los mensajes anteriores para seguir. Faltan ~{r}.", {
+                  l: k(limit),
+                  lp: Math.round(limitPct * 100),
+                  r: k(left),
+                })
+              : t("Autocompact: la conversación ya llegó a ~{l} tokens ({lp}%): en el próximo mensaje resumo los anteriores para seguir.", {
+                  l: k(limit),
+                  lp: Math.round(limitPct * 100),
+                })}
+          </span>
+          <span className="ctx-pop-sub">{t("El resto queda libre para la respuesta.")}</span>
+        </span>
+      )}
     </span>
   );
 }
+
+const window_ = globalThis as unknown as Window;
 
 function Welcome({ pagePath, onPick, model }: { pagePath: string | null; onPick: (s: string) => void; model?: Model }) {
   const ideas = pagePath
