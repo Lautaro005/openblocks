@@ -38,7 +38,7 @@ rust_xlsxwriter = { version = "0.105.0", default-features = false }
 oxc_allocator = "0.158"
 oxc_ast = "0.158"
 oxc_parser = { version = "0.158", default-features = false }
-oxc_span = "0.158"
+oxc_span = "0.162"
 regex = "1"
 
 [dev-dependencies]
