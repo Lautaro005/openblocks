@@ -14,7 +14,10 @@ type RemoteStatus = {
   read_only: boolean;
   keep_awake: boolean;
   port: number;
-  funnel_port: number;
+  /** The app of the family that took the Tailscale URL and so turned this access off. */
+  displaced_by: string;
+  /** AI WorkStudio is installed: its URL carries OpenBlocks and the rest of the family. */
+  workstudio: boolean;
   hostname: string;
   has_tunnel_token: boolean;
   has_ngrok_token: boolean;
@@ -68,6 +71,12 @@ const MISSING: Record<string, string> = {
   no_cloudflared: "No encontré cloudflared. Instalalo desde acá (se baja de Cloudflare y se verifica) o abrí el acceso remoto de brain una vez, que lo baja.",
   no_cf_named: "Falta el token del túnel o el dominio.",
 };
+
+/** Apps of the family that can hold the Tailscale URL. */
+const APP_NAMES: Record<string, string> = { brain: "brain", spaces: "Spaces", openblocks: "OpenBlocks", workstudio: "AI WorkStudio" };
+
+/** `prefix:app` → `app` (the codes `funnel_taken:` and `funnel_kept:`). */
+const after = (s: string, prefix: string) => (s.startsWith(prefix) ? s.slice(prefix.length) : "");
 
 const TEST_CODES: Record<string, string> = {
   dns: "El dominio todavía no existe para internet (DNS). Si recién abriste el túnel, esperá un minuto.",
@@ -124,7 +133,15 @@ function RemotePanel() {
       if (ok) st.toast(ok, "ok");
     } catch (e: any) {
       const msg = String(e?.message ?? e);
-      st.toast(MISSING[msg] ? t(MISSING[msg]) : msg, "error");
+      const kept = after(msg, "funnel_kept:");
+      st.toast(
+        kept
+          ? t("{app} no soltó la URL de Tailscale (puede ser una versión vieja). Apagá su acceso por URL a mano y volvé a probar.", { app: APP_NAMES[kept] ?? t("La otra app") })
+          : MISSING[msg]
+            ? t(MISSING[msg])
+            : msg,
+        "error",
+      );
     } finally {
       setBusy("");
       refresh().catch(() => {});
@@ -164,6 +181,10 @@ function RemotePanel() {
       setTest(null);
     });
 
+  const openWorkStudio = () => api.familyOpen("workstudio").catch((e) => st.toast(e.message, "error"));
+  const takenBy = after(r.fatal, "funnel_taken:");
+  const takenName = APP_NAMES[takenBy] ?? takenBy;
+
   const phase = !r.enabled
     ? "off"
     : r.fatal
@@ -177,7 +198,7 @@ function RemotePanel() {
             : "ready";
   const phaseText: Record<string, string> = {
     off: t("Apagado"),
-    fatal: t("El túnel falló"),
+    fatal: !takenBy ? t("El túnel falló") : takenBy === "other" ? t("La usa otro programa") : t("La usa {app}", { app: takenName }),
     action: t("Tailscale pide activar Funnel"),
     server: t("Arrancando el servidor…"),
     tunnel: t("Abriendo el túnel…"),
@@ -201,6 +222,25 @@ function RemotePanel() {
         <p className="fam-desc">
           {t("Para IAs que no pueden arrancar un comando en tu compu: Claude.ai, ChatGPT, Manus y otros agentes en la web. La URL lleva un token secreto: tratala como una contraseña.")}
         </p>
+
+        {r.workstudio && (
+          <div className="rm-tip">
+            <span>
+              <b>{t("Recomendado: conectá con AI WorkStudio.")}</b> {t("Su URL trae OpenBlocks, brain y el resto de la familia juntos, así tu IA se conecta una sola vez y no app por app. En WorkStudio: MCP → Usar con otra IA → Acceso por URL.")}
+            </span>
+            <button className="btn sm" onClick={openWorkStudio}>
+              <ArrowSquareOut size={14} /> {t("Abrir WorkStudio")}
+            </button>
+          </div>
+        )}
+        {!r.enabled && r.displaced_by && (
+          <div className="rm-warn col">
+            <span>
+              <Warning size={15} /> {t("{app} tomó la URL de Tailscale, así que el acceso por URL de OpenBlocks se apagó: Tailscale da una sola URL por compu.", { app: APP_NAMES[r.displaced_by] ?? r.displaced_by })}
+              {r.displaced_by === "workstudio" && ` ${t("Tu IA llega a OpenBlocks con la URL de WorkStudio.")}`}
+            </span>
+          </div>
+        )}
 
         {r.enabled && r.url && (
           <div className="rm-url">
@@ -258,7 +298,42 @@ function RemotePanel() {
             </button>
           </div>
         )}
-        {r.enabled && phase === "fatal" && (
+        {phase === "fatal" && takenBy && (
+          <div className="rm-warn col">
+            <span>
+              <Warning size={15} />{" "}
+              {takenBy === "other"
+                ? t("La URL de Tailscale (el puerto 443) la usa otro programa, y Tailscale da una sola por compu. Apagalo o usá ngrok o Cloudflare.")
+                : takenBy === "workstudio"
+                  ? t("La URL de Tailscale la usa AI WorkStudio, que ya incluye a OpenBlocks: conectá tu IA con la URL de WorkStudio y listo. Si igual la querés en OpenBlocks, WorkStudio deja de publicar la suya.")
+                  : t("La URL de Tailscale la usa {app}, y Tailscale da una sola por compu. Si la usás en OpenBlocks, {app} deja de publicar la suya. Mejor: conectá las dos por AI WorkStudio.", { app: takenName })}
+            </span>
+            <div className="rm-actions">
+              {takenBy === "other" ? (
+                <button className="btn sm" onClick={() => run("start", () => api.remoteReconnect())}>
+                  <ArrowsClockwise size={14} /> {t("Reintentar")}
+                </button>
+              ) : (
+                <button className="btn sm" disabled={busy === "take"} onClick={() => run("take", () => api.remoteSet({ takeover: true }))}>
+                  {busy === "take" ? t("Esperando a que {app} la suelte…", { app: takenName }) : t("Usar en OpenBlocks (dar de baja la de {app})", { app: takenName })}
+                </button>
+              )}
+              {takenBy === "workstudio" ? (
+                <button className="btn sm ghost" disabled={busy === "take"} onClick={() => toggle(false)}>
+                  {t("Seguir con WorkStudio")}
+                </button>
+              ) : (
+                takenBy !== "other" &&
+                r.workstudio && (
+                  <button className="btn sm ghost" onClick={openWorkStudio}>
+                    {t("Conectar por WorkStudio")}
+                  </button>
+                )
+              )}
+            </div>
+          </div>
+        )}
+        {phase === "fatal" && !takenBy && (
           <div className="rm-warn col">
             <span>
               <Warning size={15} /> {t("El túnel no puede abrir y reintentar solo no lo arregla. Revisá la sesión o el token y tocá Reintentar.")}
@@ -331,7 +406,7 @@ function RemotePanel() {
 
       {sel === "tailscale" && (
         <p className="muted xs">
-          {t("OpenBlocks publica en el puerto {p} de Funnel (brain usa el 443 y WorkStudio el 8443), así podés tener las tres a la vez. El Funnel vive mientras OpenBlocks está abierto. En Linux puede hacer falta, una vez: sudo tailscale set --operator=$USER", { p: r.funnel_port })}
+          {t("La URL de Tailscale no lleva puerto y hay una sola por compu: la usa una app de la familia a la vez. Si otra la tiene, OpenBlocks te pregunta antes de tomarla. El Funnel vive mientras OpenBlocks está abierto. En Linux puede hacer falta, una vez: sudo tailscale set --operator=$USER")}
         </p>
       )}
       {sel === "ngrok" && (

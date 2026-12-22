@@ -58,13 +58,18 @@ reproduce and the impact you expect. Remove API keys, page contents and personal
   What is inserted is plain Markdown in your page; previews escape raw HTML. *Use with AI* only prefills the chat and
   turns on the brain pill: nothing runs until you send it, and the agent can read brain's notes but not change them.
 - **Remote access by URL** (`crates/core/src/remote.rs`): off by default. When on, a second listener on `127.0.0.1:47890`
-  serves only MCP, and `cloudflared` publishes it. Every request needs the secret token, in the path (`/<token>/mcp`)
+  serves only MCP, and the tunnel you pick publishes it. Every request needs the secret token, in the path (`/<token>/mcp`)
   or as `Authorization: Bearer <token>` on `/mcp`, compared in constant time; without it the answer is `404`. The app's
   own API is never published. Regenerating the token cuts off the old URL at once; read-only mode hides and refuses
   every tool that changes the vault. The token and the tunnel token live in `~/.openblocks/remote.json` (`0600`) and
   the token is masked in the tunnel log. `cloudflared` is taken from your PATH or downloaded from Cloudflare's
   official GitHub release and checked against the SHA256 Cloudflare publishes. A way to call a tool without the token,
   to get around read-only, or to reach the app's API through the tunnel is a vulnerability.
+- **One Tailscale URL for the family (0.1.10).** brain, Spaces, OpenBlocks and AI WorkStudio share Funnel's port 443
+  through `~/.workstudio-family/funnel.json`, which holds only an app name and a time (no token, no URL). OpenBlocks
+  never takes the URL from another app unless you ask, and a newer claim from another app can only turn OpenBlocks' own
+  URL access **off**, never on. Any program running as you can write that file, so the worst it can do is switch URL
+  access off.
 - **Local models.** Gemma 4 and EmbeddingGemma 2 run in `llama-server` processes bound to `127.0.0.1` on a random port.
   OpenBlocks uses Lumina's `llama-server` and models when they are installed; otherwise it downloads llama.cpp from
   its official GitHub release and the models from Hugging Face (`ggml-org`) to `~/.openblocks/models`. Scanned PDFs
