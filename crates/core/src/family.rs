@@ -87,7 +87,23 @@ fn workstudio_app() -> Option<PathBuf> {
             }
         }
     }
+    if cfg!(windows) {
+        if let Some(d) = std::env::var_os("LOCALAPPDATA") {
+            let p = PathBuf::from(d)
+                .join("AI WorkStudio")
+                .join("workstudio.exe");
+            if p.is_file() {
+                return Some(p);
+            }
+        }
+    }
     util::which("workstudio")
+}
+
+/// Whether AI WorkStudio is on this computer: its URL carries OpenBlocks and the rest of the
+/// family, so Settings recommends connecting through it.
+pub fn workstudio_installed() -> bool {
+    workstudio_app().is_some() || util::user_home().join(".workstudio").is_dir()
 }
 
 #[derive(Clone, Debug, serde::Serialize)]
@@ -245,7 +261,7 @@ pub async fn status(s: &Settings) -> Value {
             "install": "curl -fsSL https://lautaro005.github.io/opencue/install.sh | sh",
         },
         "workstudio": {
-            "installed": workstudio_app().is_some() || ws_dir.exists(),
+            "installed": workstudio_installed(),
             "running": process_running("workstudio"),
             "registered": ws_registered,
             "enabled": s.family.workstudio,
@@ -317,7 +333,12 @@ fn launch(mac_name: &str, cli: &str) -> Result<()> {
     {
         return Ok(());
     }
-    let bin = util::which(cli).ok_or_else(|| anyhow!("{mac_name} no está instalada"))?;
+    let bin = util::which(cli)
+        .or_else(|| {
+            // Windows: the app's installer doesn't add it to the PATH.
+            workstudio_app().filter(|p| cli == "workstudio" && p.is_file())
+        })
+        .ok_or_else(|| anyhow!("{mac_name} no está instalada"))?;
     util::command(bin).spawn()?;
     Ok(())
 }

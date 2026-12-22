@@ -118,12 +118,17 @@ removes the tools that change anything.
 **Remote access.** Settings → *Use with another AI* → *By URL (cloud)* publishes the same MCP server for agents that
 run in the cloud (Claude.ai, ChatGPT, Manus…), with the same panel as brain and AI WorkStudio. OpenBlocks serves MCP
 over HTTP on `127.0.0.1:47890` (JSON, no SSE) and you pick how it's published: **Tailscale Funnel** (fixed and free,
-recommended; OpenBlocks uses Funnel port `10000`, so it can run next to brain on 443 and WorkStudio on 8443), **ngrok**
-(your authtoken and free domain), a **quick Cloudflare** tunnel (`*.trycloudflare.com`, no account, the URL changes) or
-a **named Cloudflare** tunnel with your domain — or *only on this computer*. The URL carries a secret token
+recommended; on port 443, so the URL has no port: `https://<computer>.<tailnet>.ts.net/<token>/mcp`), **ngrok** (your
+authtoken and free domain), a **quick Cloudflare** tunnel (`*.trycloudflare.com`, no account, the URL changes) or a
+**named Cloudflare** tunnel with your domain — or *only on this computer*. The URL carries a secret token
 (`https://…/<token>/mcp`, or `Authorization: Bearer <token>`); without it every request gets `404`. It starts
 **read-only**; *Test the URL* runs `initialize` + `tools/list` through the public URL. Regenerate the token to cut off a
 URL. Secrets go to the tunnel by environment variable, never on the command line.
+
+Tailscale gives **one URL like that per computer**, so brain, Spaces, OpenBlocks and AI WorkStudio take turns: if
+another app has it, Settings says which one and asks before taking it; when another app takes it from OpenBlocks, its URL
+access turns off and Settings tells you who took it. With AI WorkStudio installed, connect your AI to WorkStudio's URL:
+it carries OpenBlocks and the rest of the family at once.
 
 ## How it is built
 

@@ -5,8 +5,8 @@
 //! - A second local listener on `127.0.0.1:47890` serves MCP over streamable HTTP (JSON responses,
 //!   no SSE) and nothing else.
 //! - A tunnel publishes it, chosen by the user: Tailscale Funnel (fixed URL, recommended; on port
-//!   10000 so brain on 443 and WorkStudio on 8443 can be published from the same computer), ngrok
-//!   (fixed URL with the account's free domain), Cloudflare quick (no account, the URL changes) or
+//!   443, so the URL has no port, and one app of the family holds it at a time: see
+//!   `funnel_holder`), ngrok (fixed URL with the account's free domain), Cloudflare quick (no account, the URL changes) or
 //!   Cloudflare named (the user's domain), or only this computer (`http://127.0.0.1`).
 //!
 //! Security: the URL carries a secret token (`https://…/<token>/mcp`); without it every request
@@ -41,9 +41,13 @@ pub fn port() -> u16 {
         .unwrap_or(47890)
 }
 
-/// Tailscale Funnel port: brain uses 443 and AI WorkStudio 8443 (Funnel only offers 443, 8443
-/// and 10000), so the three apps can be published at once.
-pub const FUNNEL_PORT: u16 = 10000;
+/// Tailscale Funnel port: 443, so the URL has no port (`https://<pc>.<tailnet>.ts.net/…`). The
+/// other Funnel ports (8443, 10000) gave URLs that cloud AIs often couldn't reach.
+pub const FUNNEL_PORT: u16 = 443;
+/// This app's name in the family's claim file and in `funnel_taken:<app>`.
+const ME: &str = "openblocks";
+/// How long a takeover waits for the other app to let go of the Funnel.
+const TAKEOVER_WAIT: Duration = Duration::from_secs(20);
 pub const MODES: &[&str] = &["local", "tailscale", "ngrok", "quick", "named"];
 
 const CF_RELEASES: &str = "https://github.com/cloudflare/cloudflared/releases";
@@ -138,18 +142,22 @@ pub fn load() -> Config {
 }
 
 fn save(c: &Config) -> Result<()> {
-    let p = config_path();
+    write_file(&config_path(), &serde_json::to_string_pretty(c)?)
+}
+
+/// Writes a whole file at once (temporary file + rename), readable only by the user.
+fn write_file(p: &std::path::Path, text: &str) -> Result<()> {
     if let Some(d) = p.parent() {
         std::fs::create_dir_all(d)?;
     }
     let tmp = p.with_extension("json.tmp");
-    std::fs::write(&tmp, serde_json::to_string_pretty(c)?)?;
+    std::fs::write(&tmp, text)?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600))?;
     }
-    std::fs::rename(&tmp, &p)?;
+    std::fs::rename(&tmp, p)?;
     Ok(())
 }
 
@@ -165,6 +173,10 @@ struct Rt {
     action_url: Option<String>,
     /// A failure that retrying won't fix (no session, a wrong token…).
     fatal: Option<String>,
+    /// When OpenBlocks claimed the Tailscale URL (0 = it doesn't hold it).
+    claimed_at: u64,
+    /// The app of the family that took the Tailscale URL and so turned this access off.
+    displaced_by: Option<String>,
     logs: VecDeque<String>,
     error: String,
     listening: bool,
@@ -358,7 +370,7 @@ pub fn fatal_in(line: &str, mode: &str) -> bool {
     }
 }
 
-/// `https://<computer>.<tailnet>.ts.net:10000` from `tailscale status --json`.
+/// `https://<computer>.<tailnet>.ts.net` from `tailscale status --json`.
 async fn tailscale_base() -> Option<String> {
     let bin = tool_path("tailscale")?;
     let out = tokio::time::timeout(
@@ -374,7 +386,205 @@ async fn tailscale_base() -> Option<String> {
         .as_str()?
         .trim_end_matches('.')
         .to_string();
-    (!dns.is_empty()).then(|| format!("https://{dns}:{FUNNEL_PORT}"))
+    (!dns.is_empty()).then(|| format!("https://{dns}"))
+}
+
+// ---------- one Tailscale URL for the whole family ----------
+//
+// brain, Spaces, OpenBlocks and AI WorkStudio all publish on Funnel port 443, and only one can hold it. The
+// app that takes it writes `~/.workstudio-family/funnel.json` (`{"owner": "<app>", "at": <ms>}`);
+// every app checks that file while it holds the URL and, if another app claimed it later, turns
+// its own URL access off and says so in Settings. brain (`remote.py`), Spaces and
+// WorkStudio (`remote.rs`) have the same code: keep the file, the names and the ports in step.
+
+/// The app behind a local port that Funnel proxies to.
+pub fn app_of_port(p: u16) -> Option<&'static str> {
+    match p {
+        p if p == port() => Some(ME),
+        8770 => Some("brain"),
+        47890 => Some("openblocks"),
+        47991 => Some("spaces"),
+        8771..=8801 => Some("workstudio"),
+        _ => None,
+    }
+}
+
+/// Every TCP port that Serve/Funnel publishes (foreground or background).
+fn serve_ports(v: &Value) -> Vec<u16> {
+    let mut out = Vec::new();
+    fn walk(v: &Value, out: &mut Vec<u16>) {
+        let Some(o) = v.as_object() else { return };
+        for (k, x) in o {
+            if k == "TCP" {
+                out.extend(
+                    x.as_object()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|(p, _)| p.parse::<u16>().ok()),
+                );
+            } else {
+                walk(x, out);
+            }
+        }
+    }
+    walk(v, &mut out);
+    out
+}
+
+/// The local ports that Serve/Funnel on port 443 proxies to.
+fn proxies_443(v: &Value) -> Vec<u16> {
+    let mut out = Vec::new();
+    fn walk(v: &Value, out: &mut Vec<u16>) {
+        let Some(o) = v.as_object() else { return };
+        for (k, x) in o {
+            if k == "Web" {
+                for (host, web) in x.as_object().into_iter().flatten() {
+                    if !host.ends_with(":443") {
+                        continue;
+                    }
+                    let handlers = web.get("Handlers").and_then(|h| h.as_object());
+                    for h in handlers.into_iter().flatten().map(|(_, h)| h) {
+                        let target = h.get("Proxy").and_then(|p| p.as_str()).unwrap_or("");
+                        let hostport = target.split("://").last().unwrap_or("").split('/').next();
+                        if let Some(p) = hostport.and_then(|h| h.rsplit(':').next()?.parse().ok()) {
+                            out.push(p);
+                        }
+                    }
+                }
+            } else {
+                walk(x, out);
+            }
+        }
+    }
+    walk(v, &mut out);
+    out
+}
+
+/// Who publishes on Funnel port 443 now: `None` = free; otherwise the app, the claim's owner
+/// when the port says nothing, or `other`.
+pub fn funnel_holder(v: &Value, claim: Option<&Claim>) -> Option<String> {
+    if !serve_ports(v).contains(&443) {
+        return None;
+    }
+    let by_port = proxies_443(v).into_iter().find_map(app_of_port);
+    Some(
+        by_port
+            .map(str::to_string)
+            .or_else(|| claim.map(|c| c.owner.clone()).filter(|o| !o.is_empty()))
+            .unwrap_or_else(|| "other".into()),
+    )
+}
+
+async fn tailscale_holder() -> Option<String> {
+    let bin = tool_path("tailscale")?;
+    let out = tokio::time::timeout(
+        Duration::from_secs(4),
+        util::tokio_command(bin)
+            .args(["serve", "status", "--json"])
+            .output(),
+    )
+    .await
+    .ok()?
+    .ok()?;
+    let v: Value = serde_json::from_slice(&out.stdout).ok()?;
+    funnel_holder(&v, read_claim().as_ref())
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Claim {
+    pub owner: String,
+    /// Unix time in milliseconds.
+    pub at: u64,
+}
+
+fn claim_path() -> PathBuf {
+    util::user_home()
+        .join(".workstudio-family")
+        .join("funnel.json")
+}
+
+pub fn read_claim() -> Option<Claim> {
+    std::fs::read_to_string(claim_path())
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+}
+
+/// Marks the Tailscale URL as OpenBlocks'; returns the time written.
+fn write_claim() -> u64 {
+    let at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+    let c = Claim {
+        owner: ME.into(),
+        at,
+    };
+    if let Err(e) = write_file(
+        &claim_path(),
+        &serde_json::to_string(&c).unwrap_or_default(),
+    ) {
+        log(format!("[openblocks] no pude anotar la URL como mía: {e}"));
+    }
+    at
+}
+
+/// Another app claimed the URL after OpenBlocks did (`mine` = when OpenBlocks claimed it; 0 = never).
+pub fn displaced_by(claim: Option<&Claim>, mine: u64) -> Option<String> {
+    let c = claim?;
+    (mine != 0 && c.owner != ME && !c.owner.is_empty() && c.at > mine).then(|| c.owner.clone())
+}
+
+/// Claims the URL and waits until the app that had it lets go (it sees the claim on its own).
+async fn take_funnel() -> Result<()> {
+    let Some(other) = tailscale_holder().await.filter(|o| o != ME) else {
+        return Ok(());
+    };
+    write_claim();
+    let until = std::time::Instant::now() + TAKEOVER_WAIT;
+    while std::time::Instant::now() < until {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        if tailscale_holder().await.filter(|o| o != ME).is_none() {
+            return Ok(());
+        }
+    }
+    // An older version of that app doesn't know the claim: the user turns it off there. Until
+    // then the URL is still that app's, so the claim is given back.
+    release_claim();
+    bail!("funnel_kept:{other}")
+}
+
+/// While OpenBlocks holds the Tailscale URL: if another app claims it, turn URL access off.
+async fn watch_claim(generation: u64) {
+    loop {
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        let mine = {
+            let r = rt().lock().unwrap();
+            if r.generation != generation {
+                return;
+            }
+            r.claimed_at
+        };
+        if let Some(app) = displaced_by(read_claim().as_ref(), mine) {
+            let mut c = load();
+            c.enabled = false;
+            let _ = save(&c);
+            stop().await;
+            log(format!(
+                "[openblocks] {app} tomó la URL de Tailscale: el acceso por URL se apagó"
+            ));
+            rt().lock().unwrap().displaced_by = Some(app);
+            return;
+        }
+    }
+}
+
+/// Gives the claim back (URL access is off or uses another tunnel), so the next app doesn't think
+/// the URL is taken.
+fn release_claim() {
+    if read_claim().is_some_and(|c| c.owner == ME) {
+        let _ = std::fs::remove_file(claim_path());
+    }
 }
 
 /// What the Settings panel shows (no secrets, only whether there are some).
@@ -424,7 +634,8 @@ pub async fn public() -> Value {
         "ngrok_domain": c.ngrok_domain,
         "keep_awake": c.keep_awake,
         "port": port(),
-        "funnel_port": FUNNEL_PORT,
+        "displaced_by": r.displaced_by.clone().unwrap_or_default(),
+        "workstudio": crate::family::workstudio_installed(),
         "url": url,
         "local_url": local_url,
         "action_url": r.action_url.clone().unwrap_or_default(),
@@ -534,10 +745,16 @@ pub async fn configure(st: &Shared, body: &Value) -> Result<Value> {
         || before.ngrok_authtoken != c.ngrok_authtoken
         || before.ngrok_domain != c.ngrok_domain
         || before.keep_awake != c.keep_awake;
+    // `takeover`: the user chose to take the Tailscale URL from the app of the family that has it.
+    let takeover = body
+        .get("takeover")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
     if !c.enabled && before.enabled {
         stop().await;
-    } else if c.enabled && (!before.enabled || tunnel_changed) {
-        start(st.clone()).await?;
+        release_claim();
+    } else if c.enabled && (!before.enabled || tunnel_changed || takeover) {
+        start(st.clone(), takeover).await?;
     }
     if before.read_only != c.read_only {
         *mcp_cache().lock().await = None;
@@ -556,14 +773,16 @@ pub async fn regenerate() -> Result<Value> {
 pub fn start_if_enabled(st: Shared) {
     if load().enabled {
         tokio::spawn(async move {
-            if let Err(e) = start(st).await {
+            if let Err(e) = start(st, false).await {
                 rt().lock().unwrap().error = e.to_string();
             }
         });
     }
 }
 
-pub async fn start(st: Shared) -> Result<()> {
+/// `takeover`: with Tailscale, take the URL from the app of the family that has it; without it, a
+/// taken URL shows in Settings (`fatal` = `funnel_taken:<app>`) and nothing is taken.
+pub async fn start(st: Shared, takeover: bool) -> Result<()> {
     stop().await;
     listen(st).await?;
     let c = load();
@@ -577,9 +796,34 @@ pub async fn start(st: Shared) -> Result<()> {
         r.url = None;
         r.action_url = None;
         r.fatal = None;
+        r.displaced_by = None;
         r.logs.clear();
         r.generation
     };
+    if c.mode == "tailscale" {
+        let kept = if takeover {
+            take_funnel().await.err()
+        } else {
+            None
+        };
+        let holder = tailscale_holder().await.filter(|o| o != ME);
+        if rt().lock().unwrap().generation != generation {
+            // Turned off or restarted while the other app was letting go.
+            return Ok(());
+        }
+        if let Some(o) = holder {
+            rt().lock().unwrap().fatal = Some(format!("funnel_taken:{o}"));
+            log(format!(
+                "[openblocks] la URL de Tailscale (puerto 443) la usa {o}"
+            ));
+            return kept.map_or(Ok(()), Err);
+        }
+        let at = write_claim();
+        rt().lock().unwrap().claimed_at = at;
+        tokio::spawn(watch_claim(generation));
+    } else {
+        release_claim();
+    }
     if c.keep_awake && c.mode != "local" {
         keep_awake();
     }
@@ -597,6 +841,7 @@ pub async fn stop() {
         r.generation += 1;
         r.url = None;
         r.action_url = None;
+        r.claimed_at = 0;
         (r.tunnel.take(), r.awake.take())
     };
     for c in [tunnel, awake].into_iter().flatten() {
@@ -1092,11 +1337,11 @@ mod tests {
     fn urls_from_tunnel_output() {
         assert_eq!(
             url_in(
-                "Available on the internet:\nhttps://pc.tail1234.ts.net:10000/",
+                "Available on the internet:\nhttps://pc.tail1234.ts.net/",
                 "tailscale"
             )
             .as_deref(),
-            Some("https://pc.tail1234.ts.net:10000")
+            Some("https://pc.tail1234.ts.net")
         );
         assert_eq!(
             url_in("t=2026 lvl=info msg=\"started tunnel\" obj=tunnels name=command_line addr=http://127.0.0.1:47890 url=https://abc.ngrok-free.app", "ngrok").as_deref(),
@@ -1126,6 +1371,55 @@ mod tests {
         ));
         assert!(fatal_in("Logged out.", "tailscale"));
         assert!(!fatal_in("Registered tunnel connection", "quick"));
+    }
+
+    #[test]
+    fn who_holds_the_tailscale_url() {
+        assert_eq!(funnel_holder(&json!({}), None), None);
+        let brain = json!({"Foreground": {"abc": {
+            "TCP": {"443": {"HTTPS": true}},
+            "Web": {"pc.tail.ts.net:443": {"Handlers": {"/": {"Proxy": "http://127.0.0.1:8770"}}}},
+            "AllowFunnel": {"pc.tail.ts.net:443": true}
+        }}});
+        assert_eq!(funnel_holder(&brain, None).as_deref(), Some("brain"));
+        let ws = json!({
+            "TCP": {"443": {"HTTPS": true}},
+            "Web": {"pc.tail.ts.net:443": {"Handlers": {"/": {"Proxy": "http://127.0.0.1:8771/"}}}}
+        });
+        assert_eq!(funnel_holder(&ws, None).as_deref(), Some("workstudio"));
+        for (port, app) in [(47991, "spaces"), (47890, "openblocks")] {
+            let v = json!({
+                "TCP": {"443": {"HTTPS": true}},
+                "Web": {"pc.tail.ts.net:443": {"Handlers": {"/": {"Proxy": format!("http://127.0.0.1:{port}")}}}}
+            });
+            assert_eq!(funnel_holder(&v, None).as_deref(), Some(app));
+        }
+        let unknown = json!({"TCP": {"443": {"HTTPS": true}}});
+        let claim = Claim {
+            owner: "brain".into(),
+            at: 1,
+        };
+        assert_eq!(
+            funnel_holder(&unknown, Some(&claim)).as_deref(),
+            Some("brain")
+        );
+        assert_eq!(funnel_holder(&unknown, None).as_deref(), Some("other"));
+        assert_eq!(funnel_holder(&json!({"TCP": {"10000": {}}}), None), None);
+    }
+
+    #[test]
+    fn a_newer_claim_from_another_app_lets_go() {
+        let c = |owner: &str, at| Claim {
+            owner: owner.into(),
+            at,
+        };
+        assert_eq!(
+            displaced_by(Some(&c("workstudio", 20)), 10).as_deref(),
+            Some("workstudio")
+        );
+        assert_eq!(displaced_by(Some(&c("workstudio", 5)), 10), None);
+        assert_eq!(displaced_by(Some(&c("openblocks", 20)), 10), None);
+        assert_eq!(displaced_by(Some(&c("brain", 20)), 0), None);
     }
 
     #[test]

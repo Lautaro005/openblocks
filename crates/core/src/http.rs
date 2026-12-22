@@ -1401,7 +1401,7 @@ async fn remote_install() -> R {
 }
 
 async fn remote_reconnect(State(st): State<Shared>) -> R {
-    crate::remote::start(st).await?;
+    crate::remote::start(st, false).await?;
     Ok(Json(crate::remote::public().await))
 }
 

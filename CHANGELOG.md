@@ -2,6 +2,23 @@
 
 All notable changes to OpenBlocks. Dates are YYYY-MM-DD.
 
+## [0.1.10] — 2026-12-22
+
+### Fixed
+- **The Tailscale URL works from cloud AIs.** OpenBlocks now publishes on Funnel's port 443, so the URL has no port
+  (`https://<computer>.<tailnet>.ts.net/<token>/mcp`), like brain, Spaces and AI WorkStudio. URLs with `:10000` failed
+  with "not found" in Claude.ai and other cloud agents. **Paste the new URL in your AI**: the one with `:10000` stops
+  working (the token is the same).
+
+### New
+- **One Tailscale URL for the family.** Tailscale gives one such URL per computer, so the apps take turns: if another
+  one has it, Settings → Use with another AI → By URL says which and lets you **use it in OpenBlocks** (the other app
+  turns its own URL access off by itself) or keep it there. When another app takes it from OpenBlocks, OpenBlocks turns
+  its URL access off and tells you who took it. The apps agree through `~/.workstudio-family/funnel.json`.
+- **Connect through AI WorkStudio.** When WorkStudio is installed, the same panel recommends its URL, which carries
+  OpenBlocks, brain and the rest of the family at once, with a button to open it. On Windows, OpenBlocks now finds
+  WorkStudio where its installer puts it.
+
 ## [0.1.9] — 2026-12-13
 
 ### Changed
