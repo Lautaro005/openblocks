@@ -27,7 +27,7 @@ import {
   UsersThree,
 } from "@phosphor-icons/react";
 import { api, dirOf, stem, type TreeNode } from "../lib/api";
-import { mod, routeFor, setSidebar, setSidebarWidth, useStore } from "../lib/store";
+import { keys, mod, narrow, routeFor, setSidebar, setSidebarWidth, useStore } from "../lib/store";
 import { t } from "../lib/i18n";
 import { FileIcon } from "./FileIcon";
 import { openMenu, openMenuAt, type MenuItem } from "./Menu";
@@ -88,6 +88,7 @@ export function SidebarPeek() {
   return (
     <>
       <div className="side-peek-zone" onMouseEnter={show} onMouseLeave={() => !peek && window.clearTimeout(timer.current)} />
+      {peek && <div className="side-scrim" onClick={() => useStore.setState({ peek: false })} />}
       {peek && (
         <div className="side-peek" onMouseEnter={() => window.clearTimeout(timer.current)} onMouseLeave={hide}>
           <Sidebar floating />
@@ -215,17 +216,17 @@ export function Sidebar({ floating = false }: { floating?: boolean }) {
         </button>
         <button
           className="btn-icon"
-          onClick={() => setSidebar(floating)}
-          title={floating ? t("Fijar la barra lateral") + ` (${mod}\\)` : t("Ocultar la barra lateral") + ` (${mod}\\)`}
+          onClick={() => (floating && narrow() ? useStore.setState({ peek: false }) : setSidebar(floating))}
+          title={floating ? t("Fijar la barra lateral") + ` (${keys("\\")})` : t("Ocultar la barra lateral") + ` (${keys("\\")})`}
         >
           <SidebarSimple size={18} />
         </button>
       </div>
       <nav className="side-actions">
-        <SideItem icon={MagnifyingGlass} label={t("Buscar")} kbd={`${mod}K`} onClick={() => useStore.setState({ palette: "all" })} />
-        <SideItem icon={Sparkle} label={t("Preguntarle a la IA")} kbd={`${mod}J`} active={st.panel?.kind === "ai"} onClick={() => st.togglePanel("ai")} />
+        <SideItem icon={MagnifyingGlass} label={t("Buscar")} kbd={keys("K")} onClick={() => useStore.setState({ palette: "all" })} />
+        <SideItem icon={Sparkle} label={t("Preguntarle a la IA")} kbd={keys("J")} active={st.panel?.kind === "ai"} onClick={() => st.togglePanel("ai")} />
         <SideItem icon={House} label={t("Inicio")} active={route.kind === "home"} onClick={() => st.go({ kind: "home" })} />
-        <SideItem icon={CalendarDots} label={t("Nota del día")} kbd={`${mod}D`} onClick={() => st.daily()} />
+        <SideItem icon={CalendarDots} label={t("Nota del día")} kbd={keys("D")} onClick={() => st.daily()} />
         <SideItem icon={Graph} label={t("Grafo")} active={route.kind === "graph"} onClick={() => st.go({ kind: "graph" })} />
       </nav>
 
@@ -273,7 +274,7 @@ export function Sidebar({ floating = false }: { floating?: boolean }) {
               >
                 <FolderSimplePlus size={15} />
               </button>
-              <button className="btn-icon xs" title={t("Nueva página") + ` (${mod}N)`} onClick={() => st.newPage("")}>
+              <button className="btn-icon xs" title={t("Nueva página") + ` (${keys("N")})`} onClick={() => st.newPage("")}>
                 <Plus size={15} />
               </button>
             </div>
@@ -283,13 +284,15 @@ export function Sidebar({ floating = false }: { floating?: boolean }) {
               <Plus size={14} /> {t("Crear la primera página")}
             </button>
           )}
-          <Tree nodes={st.tree} depth={0} over={over} setOver={setOver} dropOn={dropOn} />
+          <div role="tree" aria-label={t("Páginas")}>
+            <Tree nodes={st.tree} depth={0} over={over} setOver={setOver} dropOn={dropOn} />
+          </div>
         </section>
       </div>
 
       <div className="side-foot">
         <SideItem icon={Trash} label={t("Papelera")} active={route.kind === "trash"} onClick={() => st.go({ kind: "trash" })} />
-        <SideItem icon={GearSix} label={t("Ajustes")} kbd={`${mod},`} onClick={() => useStore.setState({ settingsTab: "general" })} />
+        <SideItem icon={GearSix} label={t("Ajustes")} kbd={keys(",")} onClick={() => useStore.setState({ settingsTab: "general" })} />
       </div>
     </aside>
   );

@@ -73,7 +73,7 @@ export function Settings() {
           ))}
         </nav>
         <div className="settings-body">
-          <button className="btn-icon settings-close" onClick={close}>
+          <button className="btn-icon settings-close" aria-label={t("Cerrar")} onClick={close}>
             <X size={18} />
           </button>
           {tab === "general" && <General />}
@@ -93,13 +93,16 @@ export function Settings() {
 }
 
 export function Row({ label, hint, children, stack }: { label: string; hint?: string; children: React.ReactNode; stack?: boolean }) {
+  // A field without a label of its own takes the row's, so a screen reader can name it.
+  const named = (el: HTMLDivElement | null) =>
+    el?.querySelectorAll("input:not([aria-label]), textarea:not([aria-label]), select:not([aria-label]), .toggle-sw:not([aria-label])").forEach((f) => f.setAttribute("aria-label", label));
   return (
     <div className={`set-row ${stack ? "stack" : ""}`}>
       <div className="set-label">
         <b>{label}</b>
         {hint && <span>{hint}</span>}
       </div>
-      <div className="set-control">{children}</div>
+      <div className="set-control" ref={named}>{children}</div>
     </div>
   );
 }
@@ -121,10 +124,11 @@ export function Toggle({ on, onChange }: { on: boolean; onChange: (v: boolean) =
 }
 
 const PALETTES: [string, string, string[]][] = [
-  ["warm", "Cálida", ["#fbfaf7", "#f4f2ed", "#1d1c1a", "#c2410c"]],
-  ["neutral", "Neutra", ["#fafafa", "#f3f4f6", "#16181d", "#c2410c"]],
-  ["sepia", "Sepia", ["#f6efe2", "#efe6d5", "#3b2f22", "#c2410c"]],
-  ["contrast", "Alto contraste", ["#ffffff", "#ebebeb", "#000000", "#c2410c"]],
+  ["blocks", "Bloques", ["#ececea", "#ffffff", "#111111", "#0f9d63"]],
+  ["warm", "Cálida", ["#fbfaf7", "#f4f2ed", "#1d1c1a", "#0f9d63"]],
+  ["neutral", "Neutra", ["#fafafa", "#f3f4f6", "#16181d", "#0f9d63"]],
+  ["sepia", "Sepia", ["#f6efe2", "#efe6d5", "#3b2f22", "#0f9d63"]],
+  ["contrast", "Alto contraste", ["#ffffff", "#ebebeb", "#000000", "#0f9d63"]],
 ];
 
 /** "Other…" font: fonts imported from Google Fonts (downloaded once, kept on this computer),
@@ -259,7 +263,7 @@ function Look() {
               key={hex || "default"}
               className={`accent-dot ${a.accent === hex ? "on" : ""}`}
               title={t(name)}
-              style={{ background: hex || "#c2410c" }}
+              style={{ background: hex || "#0f9d63" }}
               onClick={() => set({ accent: hex })}
             />
           ))}
@@ -267,7 +271,7 @@ function Look() {
             type="color"
             className="accent-custom"
             title={t("Otro color")}
-            value={a.accent || "#c2410c"}
+            value={a.accent || "#0f9d63"}
             onChange={(e) => set({ accent: e.target.value })}
           />
         </div>
@@ -278,21 +282,21 @@ function Look() {
         <div className="set-col">
           <Seg
             value={a.textFont}
-            options={[["sans", "Source Sans"], ["system", t("Sistema")], ["serif", "Serif"], ["mono", "Mono"], ["custom", t("Otra…")]]}
+            options={[["archivo", "Archivo"], ["sans", "Source Sans"], ["system", t("Sistema")], ["serif", "Serif"], ["mono", "Mono"], ["custom", t("Otra…")]]}
             onChange={(v) => set({ textFont: v as Appearance["textFont"] })}
           />
           {a.textFont === "custom" && <FontPicker current={a.customFont} onPick={(f) => set({ customFont: f })} />}
         </div>
       </Row>
-      <Row label={t("Títulos")}>
+      <Row label={t("Títulos")} stack>
         <Seg
           value={a.headingFont}
-          options={[["rounded", "Nunito"], ["same", t("Como el texto")], ["serif", "Serif"], ["system", t("Sistema")]]}
+          options={[["archivo", t("Archivo ancha")], ["rounded", "Nunito"], ["same", t("Como el texto")], ["serif", "Serif"], ["system", t("Sistema")]]}
           onChange={(v) => set({ headingFont: v as Appearance["headingFont"] })}
         />
       </Row>
       <Row label={t("Interfaz")} hint={t("Menús, barra lateral y botones.")}>
-        <Seg value={a.uiFont} options={[["sans", "Source Sans"], ["system", t("Sistema")]]} onChange={(v) => set({ uiFont: v as Appearance["uiFont"] })} />
+        <Seg value={a.uiFont} options={[["archivo", "Archivo"], ["sans", "Source Sans"], ["system", t("Sistema")]]} onChange={(v) => set({ uiFont: v as Appearance["uiFont"] })} />
       </Row>
       <Row label={t("Tamaño del texto")}>
         <div className="stepper">
@@ -863,9 +867,10 @@ export function CopyCmd({ cmd }: { cmd: string }) {
   const [ok, setOk] = useState(false);
   return (
     <div className="cmd">
-      <code>{cmd}</code>
+      <code tabIndex={0}>{cmd}</code>
       <button
         className="btn-icon sm"
+        aria-label={t("Copiar")}
         onClick={() => {
           navigator.clipboard.writeText(cmd);
           setOk(true);

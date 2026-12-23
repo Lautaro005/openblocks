@@ -71,6 +71,7 @@ export function GraphView() {
     const c = canvas.current!;
     const ctx = c.getContext("2d")!;
     let raf = 0;
+    // A live object: colors follow the theme and the accent without redrawing by hand.
     const css = getComputedStyle(document.documentElement);
     const col = (v: string) => css.getPropertyValue(v).trim();
     const resize = () => {
@@ -166,11 +167,11 @@ export function GraphView() {
         ctx.globalAlpha = dim ? 0.22 : 1;
         ctx.fillStyle = p.ghost ? col("--graph-ghost") : p.id === focus ? col("--accent") : match || p === hv ? col("--ink") : col("--graph-node");
         ctx.beginPath();
-        ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
+        ctx.roundRect(p.x - r, p.y - r, r * 2, r * 2, r * 0.45);
         ctx.fill();
         if (s.cam.k > 0.75 || near.has(p) || match || p.deg > 4) {
           ctx.fillStyle = col("--ink-2");
-          ctx.font = `${12 / Math.max(1, s.cam.k * 0.9)}px "Source Sans 3", sans-serif`;
+          ctx.font = `${12 / Math.max(1, s.cam.k * 0.9)}px Archivo, sans-serif`;
           ctx.textAlign = "center";
           ctx.fillText(p.title, p.x, p.y + r + 12 / Math.max(1, s.cam.k * 0.9));
         }

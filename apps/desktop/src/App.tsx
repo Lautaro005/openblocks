@@ -28,7 +28,7 @@ import {
   Table,
 } from "@phosphor-icons/react";
 import { api, dirOf, fileUrl, stem } from "./lib/api";
-import { isMac, setSidebar, useStore, type Route } from "./lib/store";
+import { narrow, isMac, setSidebar, useStore, type Route } from "./lib/store";
 import { appearanceOf, nextZoom } from "./lib/appearance";
 import { t } from "./lib/i18n";
 import { renderMd } from "./lib/render";
@@ -325,7 +325,7 @@ function TopBar({ save }: { save: { s: SaveState; at?: number } }) {
         <button
           className="btn-icon"
           onClick={() => setSidebar(true)}
-          onMouseEnter={() => useStore.setState({ peek: true })}
+          onMouseEnter={() => !narrow() && useStore.setState({ peek: true })}
           title={t("Mostrar la barra lateral")}
         >
           <SidebarSimple size={18} />
@@ -397,7 +397,7 @@ function TopBar({ save }: { save: { s: SaveState; at?: number } }) {
 
 async function exportHtml(path: string) {
   const p = await api.page(path);
-  const css = `body{font:16px/1.65 -apple-system,system-ui,"Segoe UI",sans-serif;max-width:720px;margin:48px auto;padding:0 20px;color:#1d1c1a}h1,h2,h3{line-height:1.25}pre{background:#f4f2ee;padding:12px;border-radius:8px;overflow:auto}code{font-family:ui-monospace,Menlo,monospace}blockquote{border-left:3px solid #1d1c1a;margin:0;padding-left:14px;color:#555}table{border-collapse:collapse}td,th{border:1px solid #ddd;padding:6px 10px}.callout{border-radius:8px;padding:10px 14px;background:#f4f2ee;margin:12px 0}.callout-title{font-weight:700}mark{background:#fde68a}`;
+  const css = `body{font:16px/1.65 Archivo,-apple-system,system-ui,"Segoe UI",sans-serif;max-width:720px;margin:48px auto;padding:0 20px;color:#111}h1,h2,h3{line-height:1.25}pre{background:#ececea;padding:12px;border-radius:8px;overflow:auto}code{font-family:ui-monospace,Menlo,monospace}blockquote{margin:0;padding:10px 16px;border-radius:10px;background:#ececea}table{border-collapse:collapse}td,th{border:1px solid #ddd;padding:6px 10px}.callout{border-radius:8px;padding:10px 14px;background:#ececea;margin:12px 0}.callout-title{font-weight:700}mark{background:#fde68a}`;
   const html = `<!doctype html><html><head><meta charset="utf-8"><title>${p.title}</title><style>${css}</style></head><body><h1>${p.title}</h1>${renderMd(p.body)}</body></html>`;
   const a = document.createElement("a");
   a.href = URL.createObjectURL(new Blob([html], { type: "text/html" }));

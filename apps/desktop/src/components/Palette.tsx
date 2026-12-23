@@ -18,7 +18,7 @@ import {
   Table,
 } from "@phosphor-icons/react";
 import { api, dirOf, type Hit } from "../lib/api";
-import { mod, setSidebar, useStore } from "../lib/store";
+import { keys, setSidebar, useStore } from "../lib/store";
 import { t } from "../lib/i18n";
 import { FileIcon } from "./FileIcon";
 
@@ -49,9 +49,9 @@ export function Palette() {
 
   const commands: Item[] = useMemo(
     () => [
-      { id: "new", title: t("Nueva página"), icon: Plus, kbd: `${mod}N`, run: () => st.newPage("", q && !hits.length ? q : undefined) },
-      { id: "daily", title: t("Nota del día"), icon: CalendarDots, kbd: `${mod}D`, run: () => st.daily() },
-      { id: "ai", title: q ? t("Preguntarle a la IA: «{q}»", { q }) : t("Preguntarle a la IA"), icon: Sparkle, kbd: `${mod}J`, run: () => st.askAI(q) },
+      { id: "new", title: t("Nueva página"), icon: Plus, kbd: keys("N"), run: () => st.newPage("", q && !hits.length ? q : undefined) },
+      { id: "daily", title: t("Nota del día"), icon: CalendarDots, kbd: keys("D"), run: () => st.daily() },
+      { id: "ai", title: q ? t("Preguntarle a la IA: «{q}»", { q }) : t("Preguntarle a la IA"), icon: Sparkle, kbd: keys("J"), run: () => st.askAI(q) },
       { id: "folder", title: t("Nueva carpeta"), icon: FolderSimplePlus, run: async () => {
         const r = await api.createFolder(t("Nueva carpeta"));
         await st.refreshTree();
@@ -60,16 +60,16 @@ export function Palette() {
       { id: "artifact", title: t("Nuevo artefacto HTML"), icon: FileHtml, run: () => st.newFile("", "html") },
       { id: "sheet", title: t("Nueva planilla"), icon: Table, run: () => st.newFile("", "xlsx") },
       { id: "home", title: t("Ir al inicio"), icon: House, run: () => st.go({ kind: "home" }) },
-      { id: "graph", title: t("Abrir el grafo"), icon: Graph, kbd: `${mod}G`, run: () => st.go({ kind: "graph" }) },
+      { id: "graph", title: t("Abrir el grafo"), icon: Graph, kbd: keys("G"), run: () => st.go({ kind: "graph" }) },
       { id: "trash", title: t("Papelera"), icon: Trash, run: () => st.go({ kind: "trash" }) },
-      { id: "sidebar", title: t("Mostrar u ocultar la barra lateral"), icon: SidebarSimple, kbd: `${mod}\\`, run: () => setSidebar(!st.sidebar) },
+      { id: "sidebar", title: t("Mostrar u ocultar la barra lateral"), icon: SidebarSimple, kbd: keys("\\"), run: () => setSidebar(!st.sidebar) },
       {
         id: "theme",
         title: document.documentElement.dataset.theme === "dark" ? t("Tema claro") : t("Tema oscuro"),
         icon: document.documentElement.dataset.theme === "dark" ? Sun : Moon,
         run: () => st.saveSettings({ theme: document.documentElement.dataset.theme === "dark" ? "light" : "dark" }),
       },
-      { id: "settings", title: t("Ajustes"), icon: GearSix, kbd: `${mod},`, run: () => useStore.setState({ settingsTab: "general" }) },
+      { id: "settings", title: t("Ajustes"), icon: GearSix, kbd: keys(","), run: () => useStore.setState({ settingsTab: "general" }) },
     ],
     [q, hits.length, st],
   );

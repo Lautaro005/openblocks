@@ -39,7 +39,7 @@ export default defineConfig({
   server: {
     port: 1440,
     strictPort: true,
-    proxy: { "/api": { target: "http://127.0.0.1:47880", changeOrigin: true } },
+    proxy: { "/api": { target: process.env.OPENBLOCKS_API ?? "http://127.0.0.1:47880", changeOrigin: true } },
   },
   build: {
     target: "es2022",

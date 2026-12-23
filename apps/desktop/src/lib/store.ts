@@ -145,6 +145,9 @@ export function applyTheme(theme: string) {
   document.documentElement.dataset.theme = dark ? "dark" : "light";
 }
 
+/** A window as narrow as a phone. */
+export const narrow = () => window.innerWidth <= 760;
+
 export const useStore = create<State>((set, get) => ({
   ready: false,
   status: null,
@@ -164,7 +167,7 @@ export const useStore = create<State>((set, get) => ({
   floating: null,
   palette: null,
   settingsTab: null,
-  sidebar: LS.get("ob-sidebar") !== "0",
+  sidebar: LS.get("ob-sidebar") !== "0" && !narrow(),
   peek: false,
   sideWidth: Math.min(480, Math.max(200, Number(LS.get("ob-side-w")) || 264)),
   panelW: (() => {
@@ -260,6 +263,7 @@ export const useStore = create<State>((set, get) => ({
       back: opts?.replace ? s.back : [...s.back.slice(-50), cur],
       forward: [],
       renaming: null,
+      peek: s.peek && !narrow(),
     }));
     const v = get().status?.vault?.path;
     if (v) LS.set("ob-route:" + v, JSON.stringify(r));
@@ -433,9 +437,18 @@ export function setPanelWidth(kind: string, w: number | null, save = true) {
 }
 
 export function setSidebar(open: boolean) {
+  // On a narrow window there is no room beside the page: the sidebar opens over it instead.
+  if (narrow()) return useStore.setState((s) => ({ sidebar: false, peek: open && !s.peek }));
   LS.set("ob-sidebar", open ? "1" : "0");
   useStore.setState({ sidebar: open, peek: false });
 }
 
 export const isMac = /Mac|iPhone|iPad/.test(navigator.platform) || document.documentElement.dataset.desktop === "mac";
 export const mod = isMac ? "⌘" : "Ctrl";
+/** A shortcut as each system writes it: ⌘K on a Mac, Ctrl K elsewhere. */
+export const keys = (k: string) => (isMac ? `⌘${k}` : `Ctrl ${k}`);
+
+// Crossing that width folds the sidebar away, or brings it back the way the user keeps it.
+window.matchMedia("(max-width: 760px)").addEventListener("change", (e) =>
+  useStore.setState({ sidebar: !e.matches && LS.get("ob-sidebar") !== "0", peek: false }),
+);

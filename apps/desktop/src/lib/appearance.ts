@@ -3,33 +3,33 @@
 import { api } from "./api";
 
 export type Appearance = {
-  palette: "warm" | "neutral" | "sepia" | "contrast";
+  palette: "blocks" | "warm" | "neutral" | "sepia" | "contrast";
   accent: string;
-  textFont: "sans" | "system" | "serif" | "mono" | "custom";
+  textFont: "archivo" | "sans" | "system" | "serif" | "mono" | "custom";
   customFont: string;
-  headingFont: "rounded" | "same" | "serif" | "system";
-  uiFont: "sans" | "system";
+  headingFont: "archivo" | "rounded" | "same" | "serif" | "system";
+  uiFont: "archivo" | "sans" | "system";
   textSize: number;
   lineHeight: "compact" | "normal" | "relaxed";
   zoom: number;
 };
 
 export const DEFAULT_APPEARANCE: Appearance = {
-  palette: "warm",
+  palette: "blocks",
   accent: "",
-  textFont: "sans",
+  textFont: "archivo",
   customFont: "",
-  headingFont: "rounded",
-  uiFont: "sans",
+  headingFont: "archivo",
+  uiFont: "archivo",
   textSize: 16.5,
   lineHeight: "normal",
   zoom: 1,
 };
 
 export const ACCENTS: [string, string][] = [
-  ["", "Naranja"],
+  ["", "Verde"],
+  ["#e8590c", "Naranja"],
   ["#2563eb", "Azul"],
-  ["#0f8a6c", "Verde"],
   ["#7c3aed", "Violeta"],
   ["#db2777", "Rosa"],
   ["#b45309", "Ámbar"],
@@ -37,6 +37,7 @@ export const ACCENTS: [string, string][] = [
 ];
 
 const STACKS = {
+  archivo: `"Archivo", "Helvetica Neue", Arial, system-ui, sans-serif`,
   sans: `"Source Sans 3", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif`,
   system: `-apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, Roboto, "Helvetica Neue", Arial, sans-serif`,
   serif: `"Iowan Old Style", "Charter", "Georgia", "Cambria", "Times New Roman", serif`,
@@ -58,6 +59,13 @@ function hexToRgb(hex: string): [number, number, number] | null {
 /** A lighter accent for dark mode, so it reads on a dark background. */
 function lighten([r, g, b]: [number, number, number], t: number): [number, number, number] {
   return [r + (255 - r) * t, g + (255 - g) * t, b + (255 - b) * t].map(Math.round) as [number, number, number];
+}
+
+/** Ink or white, whichever reads better on the color (WCAG contrast). */
+function onColor(rgb: [number, number, number]): string {
+  const [r, g, b] = rgb.map((c) => ((c /= 255) <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+  const l = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  return (l + 0.05) / 0.056 >= 1.05 / (l + 0.05) ? "#111111" : "#ffffff";
 }
 
 let lastZoom = 1;
@@ -90,9 +98,11 @@ export function applyAppearance(settings: any) {
     css.setProperty("--accent-dark", `rgb(${dark.join(",")})`);
     css.setProperty("--accent-soft-light", `rgba(${rgb.join(",")}, 0.1)`);
     css.setProperty("--accent-soft-dark", `rgba(${dark.join(",")}, 0.16)`);
+    css.setProperty("--on-accent-light", onColor(rgb));
+    css.setProperty("--on-accent-dark", onColor(dark));
     root.dataset.accent = "custom";
   } else {
-    for (const k of ["--accent-light", "--accent-dark", "--accent-soft-light", "--accent-soft-dark"]) css.removeProperty(k);
+    for (const k of ["--accent-light", "--accent-dark", "--accent-soft-light", "--accent-soft-dark", "--on-accent-light", "--on-accent-dark"]) css.removeProperty(k);
     delete root.dataset.accent;
   }
 
@@ -103,6 +113,8 @@ export function applyAppearance(settings: any) {
   css.setProperty("--text-font", text);
   css.setProperty("--font", ui);
   css.setProperty("--display", heading);
+  // Archivo has a width axis: the titles are set wide.
+  css.setProperty("--display-w", a.headingFont === "archivo" ? "122%" : "100%");
   css.setProperty("--text-size", `${Math.max(12, Math.min(26, Number(a.textSize) || 16.5))}px`);
   css.setProperty("--text-lh", a.lineHeight === "compact" ? "1.5" : a.lineHeight === "relaxed" ? "1.9" : "1.7");
 

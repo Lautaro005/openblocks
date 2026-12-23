@@ -170,7 +170,7 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor({ page, on
         codeBlock: false,
         heading: { levels: [1, 2, 3, 4] },
         link: { openOnClick: false, autolink: true, linkOnPaste: true, HTMLAttributes: { rel: null, target: null } },
-        dropcursor: { color: "var(--ink)", width: 3 },
+        dropcursor: { color: "var(--accent)", width: 5 },
       }),
       CodeBlockLowlight.configure({ lowlight, defaultLanguage: null }),
       TaskList,
@@ -298,7 +298,7 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor({ page, on
     ],
     content: mdToHtml(page.body),
     editorProps: {
-      attributes: { class: "prose ob-editor", spellcheck: spellcheck ? "true" : "false" },
+      attributes: { class: "prose ob-editor", "aria-label": t("Texto de la página"), spellcheck: spellcheck ? "true" : "false" },
       handleKeyDown: (_view, event) => {
         // ⌘. (Ctrl+. on Windows and Linux, or whatever the user set): write here with AI.
         if (matchCombo(event, useStore.getState().settings?.ai_shortcut)) {
@@ -377,7 +377,7 @@ export const Editor = forwardRef<EditorHandle, Props>(function Editor({ page, on
   }, [page.body, editor]);
 
   useEffect(() => {
-    editor.setOptions({ editorProps: { ...editor.options.editorProps, attributes: { class: "prose ob-editor", spellcheck: spellcheck ? "true" : "false" } } });
+    editor.setOptions({ editorProps: { ...editor.options.editorProps, attributes: { class: "prose ob-editor", "aria-label": t("Texto de la página"), spellcheck: spellcheck ? "true" : "false" } } });
   }, [spellcheck, editor]);
 
   // ---------- inline AI ----------
