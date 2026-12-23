@@ -18,6 +18,7 @@ pub mod localai;
 pub mod markdown;
 pub mod mcp_client;
 pub mod mcp_server;
+pub mod open_request;
 pub mod preview;
 pub mod remote;
 pub mod search;
@@ -59,6 +60,12 @@ pub enum Event {
     Tree,
     /// Another vault was opened.
     Vault,
+    /// Another program asked to see a vault (`openblocks open`): the windows go to it, and to
+    /// `page` if there is one. `switched`: it is not the vault they were showing.
+    Show {
+        switched: bool,
+        page: Option<String>,
+    },
 }
 
 pub struct AppState {

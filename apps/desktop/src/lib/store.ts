@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { api, type Model, type Status, type TreeNode, stem } from "./api";
+import { api, idle, type Model, type Status, type TreeNode, stem } from "./api";
 import { resolveLang, setLang, t, type Lang } from "./i18n";
 import { applyAppearance } from "./appearance";
 
@@ -145,6 +145,9 @@ export function applyTheme(theme: string) {
   document.documentElement.dataset.theme = dark ? "dark" : "light";
 }
 
+/** A window as narrow as a phone. */
+export const narrow = () => window.innerWidth <= 760;
+
 export const useStore = create<State>((set, get) => ({
   ready: false,
   status: null,
@@ -164,7 +167,7 @@ export const useStore = create<State>((set, get) => ({
   floating: null,
   palette: null,
   settingsTab: null,
-  sidebar: LS.get("ob-sidebar") !== "0",
+  sidebar: LS.get("ob-sidebar") !== "0" && !narrow(),
   peek: false,
   sideWidth: Math.min(480, Math.max(200, Number(LS.get("ob-side-w")) || 264)),
   panelW: (() => {
@@ -209,6 +212,13 @@ export const useStore = create<State>((set, get) => ({
           }
         } catch {}
       }
+      // `openblocks open … --page`: the window starts at that page.
+      const asked = new URLSearchParams(location.search).get("page");
+      if (asked) {
+        history.replaceState(null, "", location.pathname);
+        const r: Route = { kind: "page", path: asked };
+        if (ok(r)) get().go(r);
+      }
     }
     useStore.subscribe((s, prev) => {
       if (s.route !== prev.route || s.tabs !== prev.tabs || s.tabIdx !== prev.tabIdx) saveTabs();
@@ -225,6 +235,13 @@ export const useStore = create<State>((set, get) => ({
           set((s) => ({ external: { n: s.external.n + 1, paths: ev.paths } }));
         }
         if (ev.kind === "vault") get().refreshStatus();
+        // Another program asked for a vault or a page (brain's "Open in OpenBlocks").
+        if (ev.kind === "show") {
+          if (ev.switched) {
+            window.dispatchEvent(new Event("ob-flush"));
+            idle().then(() => location.replace("/" + (ev.page ? "?page=" + encodeURIComponent(ev.page) : "")));
+          } else if (ev.page) get().openPath(ev.page, "page");
+        }
         // An agent wrote an artifact: run it hidden and tell the server what broke.
         if (ev.kind === "probe" && ev.id && ev.path) import("./artifactBridge").then((m) => m.runProbe(ev.id, ev.path));
       } catch {}
@@ -260,6 +277,7 @@ export const useStore = create<State>((set, get) => ({
       back: opts?.replace ? s.back : [...s.back.slice(-50), cur],
       forward: [],
       renaming: null,
+      peek: s.peek && !narrow(),
     }));
     const v = get().status?.vault?.path;
     if (v) LS.set("ob-route:" + v, JSON.stringify(r));
@@ -433,9 +451,18 @@ export function setPanelWidth(kind: string, w: number | null, save = true) {
 }
 
 export function setSidebar(open: boolean) {
+  // On a narrow window there is no room beside the page: the sidebar opens over it instead.
+  if (narrow()) return useStore.setState((s) => ({ sidebar: false, peek: open && !s.peek }));
   LS.set("ob-sidebar", open ? "1" : "0");
   useStore.setState({ sidebar: open, peek: false });
 }
 
 export const isMac = /Mac|iPhone|iPad/.test(navigator.platform) || document.documentElement.dataset.desktop === "mac";
 export const mod = isMac ? "⌘" : "Ctrl";
+/** A shortcut as each system writes it: ⌘K on a Mac, Ctrl K elsewhere. */
+export const keys = (k: string) => (isMac ? `⌘${k}` : `Ctrl ${k}`);
+
+// Crossing that width folds the sidebar away, or brings it back the way the user keeps it.
+window.matchMedia("(max-width: 760px)").addEventListener("change", (e) =>
+  useStore.setState({ sidebar: !e.matches && LS.get("ob-sidebar") !== "0", peek: false }),
+);

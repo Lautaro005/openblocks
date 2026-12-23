@@ -15,7 +15,7 @@
     lang = l;
     root.lang = l;
     try { localStorage.setItem("ob-lang", l); } catch {}
-    document.querySelectorAll("[data-set-lang]").forEach((b) => b.classList.toggle("on", b.dataset.setLang === l));
+    document.querySelectorAll("[data-set-lang]").forEach((b) => { b.classList.toggle("on", b.dataset.setLang === l); b.setAttribute("aria-pressed", String(b.dataset.setLang === l)); });
     const title = document.querySelector(`meta[name="title-${l}"]`);
     if (title) document.title = title.content;
     listeners.forEach((f) => f());
@@ -28,7 +28,7 @@
     let os = isWin ? "win" : "unix";
     const copy = box.querySelector("[data-copy]");
     const render = () => {
-      box.querySelectorAll("[data-os]").forEach((b) => b.classList.toggle("on", b.dataset.os === os));
+      box.querySelectorAll("[data-os]").forEach((b) => { b.classList.toggle("on", b.dataset.os === os); b.setAttribute("aria-pressed", String(b.dataset.os === os)); });
       box.querySelector("[data-cmd]").textContent = cmds[os];
       const note = box.querySelector("[data-note]");
       if (note) note.textContent = T[lang][os];
@@ -66,12 +66,6 @@
     listeners.push(paint);
   }
 
-  // Nav border on scroll.
-  const nav = document.querySelector(".nav");
-  const onScroll = () => nav && nav.classList.toggle("scrolled", scrollY > 8);
-  addEventListener("scroll", onScroll, { passive: true });
-  onScroll();
-
   // Docs: highlight the section on screen.
   const toc = document.querySelectorAll(".toc a");
   // English sections use "<id>-en" anchors.
@@ -98,6 +92,15 @@
       [base, base + "-en"].forEach((id) => { const el = document.getElementById(id); if (el) io.observe(el); });
     });
   }
+
+  // Whatever scrolls sideways can be reached and scrolled with the keyboard.
+  const wide = () => document.querySelectorAll(".cmd code, pre, .prose table, .scroll-x, .shot, .board").forEach((el) => {
+    if (el.scrollWidth > el.clientWidth + 1) el.tabIndex = 0;
+    else el.removeAttribute("tabindex");
+  });
+  addEventListener("resize", wide);
+  addEventListener("load", wide);
+  listeners.push(wide);
 
   setLang(lang);
 })();

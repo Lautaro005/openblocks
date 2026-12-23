@@ -41,6 +41,7 @@ export type Status = {
   onboarded: boolean;
   english: boolean;
   platform: string;
+  features?: string[];
 };
 
 /** A font family imported from Google Fonts and kept on this computer. */
@@ -63,7 +64,25 @@ export class ApiError extends Error {
   }
 }
 
+/** Requests that change something and have not been answered yet. */
+let writing = 0;
+
 async function req<T>(method: string, url: string, body?: unknown, raw?: BodyInit): Promise<T> {
+  if (method === "GET") return send(method, url, body, raw);
+  writing++;
+  try {
+    return await send<T>(method, url, body, raw);
+  } finally {
+    writing--;
+  }
+}
+
+/** Waits until nothing is being saved (3 seconds at most). */
+export async function idle() {
+  for (let i = 0; writing && i < 60; i++) await new Promise((r) => setTimeout(r, 50));
+}
+
+async function send<T>(method: string, url: string, body?: unknown, raw?: BodyInit): Promise<T> {
   const headers: Record<string, string> = { "X-OpenBlocks": "1" };
   if (body !== undefined) headers["Content-Type"] = "application/json";
   const r = await fetch(url, {
@@ -119,8 +138,9 @@ export const api = {
   vaults: () => req<{ path: string; name: string; opened: number; exists: boolean }[]>("GET", "/api/vaults"),
   tree: () => req<{ tree: TreeNode[]; favorites: string[]; collapsed: string[]; databases: string[] }>("GET", "/api/tree"),
   page: (path: string) => req<Page>("GET", "/api/page" + q({ path })),
-  savePage: (path: string, body: string, props: Prop[] | null, base?: number) =>
-    req<{ mtime: number }>("PUT", "/api/page", { path, body, props, base }),
+  /** `vault`: the vault the text belongs to, in case another one was opened meanwhile. */
+  savePage: (path: string, body: string, props: Prop[] | null, base?: number, vault?: string) =>
+    req<{ mtime: number }>("PUT", "/api/page", { path, body, props, base, vault }),
   createPage: (folder: string, title: string, body = "", template?: string) =>
     req<{ path: string }>("POST", "/api/page/create", { folder, title, body, template }),
   createFolder: (path: string) => req<{ path: string }>("POST", "/api/folder", { path }),

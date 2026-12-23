@@ -3,7 +3,7 @@ import { Plus, CalendarDots, Sparkle, Graph, ArrowCounterClockwise, Trash, FileT
 import { api, stem, type TreeNode } from "../lib/api";
 import { openMenuAt, type MenuItem } from "./Menu";
 const ArtifactFrame = lazy(() => import("./ArtifactView").then((m) => ({ default: m.ArtifactFrame })));
-import { mod, useStore } from "../lib/store";
+import { keys, useStore } from "../lib/store";
 import { t, timeAgo, getLang } from "../lib/i18n";
 import { FileIcon } from "./FileIcon";
 
@@ -19,61 +19,77 @@ export function Home() {
   const hello = h < 6 ? t("Buenas noches") : h < 13 ? t("Buen día") : h < 20 ? t("Buenas tardes") : t("Buenas noches");
   const date = new Date().toLocaleDateString(getLang() === "en" ? "en-US" : "es-AR", { weekday: "long", day: "numeric", month: "long" });
   const stats = st.status?.vault?.stats;
+  const openPalette = () => useStore.setState({ palette: "all" });
   return (
     <div className="home">
-      <p className="home-date">{date}</p>
-      <h1 className="home-hello">{hello}.</h1>
-      <div className="home-actions">
-        <button className="home-card" onClick={() => st.newPage("")}>
-          <Plus size={20} />
+      <header className="block block-hello">
+        <h1>{hello}</h1>
+        <p>{date}</p>
+      </header>
+      <button className="block block-stats" onClick={() => st.go({ kind: "graph" })} title={t("Ver el grafo")}>
+        <span className="big">{(stats?.pages ?? 0).toLocaleString()}</span>
+        <span className="rest">
+          <span>{t("páginas · {f} archivos · {w} palabras", { f: stats?.files ?? 0, w: (stats?.words ?? 0).toLocaleString() })}</span>
+          <Graph size={20} />
+        </span>
+      </button>
+      <button className="block block-do main" onClick={() => st.newPage("")}>
+        <Plus size={26} weight="bold" />
+        <span>
           <b>{t("Página nueva")}</b>
-          <span>{mod}N</span>
-        </button>
-        <button className="home-card" onClick={() => st.daily()}>
-          <CalendarDots size={20} />
+          <kbd>{keys("N")}</kbd>
+        </span>
+      </button>
+      <button className="block block-do" onClick={() => st.daily()}>
+        <CalendarDots size={22} />
+        <span>
           <b>{t("Nota del día")}</b>
-          <span>{mod}D</span>
-        </button>
-        <button className="home-card" onClick={() => st.togglePanel("ai")}>
-          <Sparkle size={20} />
+          <kbd>{keys("D")}</kbd>
+        </span>
+      </button>
+      <button className="block block-do" onClick={() => st.togglePanel("ai")}>
+        <Sparkle size={22} />
+        <span>
           <b>{t("Preguntarle a la IA")}</b>
-          <span>{mod}J</span>
-        </button>
-        <button className="home-card" onClick={() => useStore.setState({ palette: "all" })}>
-          <MagnifyingGlass size={20} />
+          <kbd>{keys("J")}</kbd>
+        </span>
+      </button>
+      <button className="block block-do" onClick={openPalette}>
+        <MagnifyingGlass size={22} />
+        <span>
           <b>{t("Buscar")}</b>
-          <span>{mod}K</span>
-        </button>
-      </div>
-      {recent.length > 0 && (
-        <section className="home-section">
+          <kbd>{keys("K")}</kbd>
+        </span>
+      </button>
+      {recent.length > 0 ? (
+        <section className={`block block-recent ${tags.length ? "" : "wide"}`}>
           <h4>{t("Editadas hace poco")}</h4>
-          <div className="home-recent">
-            {recent.map((r) => (
-              <button key={r.path} className="recent-row" onClick={() => st.go({ kind: "page", path: r.path })}>
-                <FileText size={16} />
-                <span className="recent-title">{r.title}</span>
-                {r.folder && (
-                  <span className="recent-folder" aria-label={r.folder} tabIndex={-1}>
-                    <Folder size={15} />
-                    <span className="recent-path" role="tooltip">
-                      {r.folder.split("/").map((seg: string, i: number) => (
-                        <span key={i}>
-                          {i > 0 && <span className="recent-sep">/</span>}
-                          {seg}
-                        </span>
-                      ))}
-                    </span>
+          {recent.map((r) => (
+            <button key={r.path} className="recent-row" onClick={() => st.go({ kind: "page", path: r.path })}>
+              <FileText size={16} />
+              <span className="recent-title">{r.title}</span>
+              {r.folder && (
+                <span className="recent-folder" aria-label={r.folder} tabIndex={-1}>
+                  <Folder size={15} />
+                  <span className="recent-path" role="tooltip">
+                    {r.folder.split("/").map((seg: string, i: number) => (
+                      <span key={i}>
+                        {i > 0 && <span className="recent-sep">/</span>}
+                        {seg}
+                      </span>
+                    ))}
                   </span>
-                )}
-                <span className="recent-time">{timeAgo(r.mtime)}</span>
-              </button>
-            ))}
-          </div>
+                </span>
+              )}
+              <span className="recent-time">{timeAgo(r.mtime)}</span>
+            </button>
+          ))}
         </section>
+      ) : (
+        <p className="block block-empty">{t("Las páginas que edites van a aparecer acá.")}</p>
       )}
       {tags.length > 0 && (
-        <section className="home-section">
+        <section className="block block-tags">
           <h4>{t("Etiquetas")}</h4>
           <div className="chips">
             {tags.map((x) => (
@@ -83,15 +99,6 @@ export function Home() {
             ))}
           </div>
         </section>
-      )}
-      {stats && (
-        <p className="home-stats muted">
-          {t("{p} páginas · {f} archivos · {w} palabras", { p: stats.pages, f: stats.files, w: stats.words.toLocaleString() })}
-          {" · "}
-          <button className="link" onClick={() => st.go({ kind: "graph" })}>
-            <Graph size={12} /> {t("Ver el grafo")}
-          </button>
-        </p>
       )}
     </div>
   );

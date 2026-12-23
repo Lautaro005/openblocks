@@ -1,6 +1,7 @@
 // OpenBlocks desktop app and command line.
 //
 //   openblocks              opens the app (or focuses it if it is open)
+//   openblocks open DIR     opens a folder as the vault, in the app
 //   openblocks serve        runs only the local server (http://127.0.0.1:47880), for a browser or AI WorkStudio
 //   openblocks mcp          the vault as an MCP server over stdio (--vault, --read-only, --with web,brain,lumina)
 //   openblocks --version
@@ -8,13 +9,15 @@
 
 use std::sync::Arc;
 
-use openblocks_core::{http, AppState, DEFAULT_PORT, VERSION};
+use openblocks_core::{http, open_request, AppState, DEFAULT_PORT, VERSION};
 use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
 
 const HELP: &str = "OpenBlocks — block notes on your own Markdown vault
 
 Usage:
   openblocks                 open the app
+  openblocks open DIR [--name NAME] [--page NOTE.md]
+                             open a folder as the vault, at a page of it
   openblocks serve [--port N] [--open]
                              run only the local server (default port 47880)
   openblocks mcp [--vault DIR] [--read-only] [--with web,brain,lumina]
@@ -68,7 +71,14 @@ fn main() {
         Some("uninstall") => update(true),
         Some("--version") | Some("-V") | Some("version") => println!("openblocks {VERSION}"),
         Some("--help") | Some("-h") | Some("help") => print!("{HELP}"),
-        _ => desktop(port_arg(&args)),
+        Some("open") => match open_request::parse(&args[1..]) {
+            Ok(r) => desktop(port_arg(&args), Some(r)),
+            Err(e) => {
+                eprintln!("openblocks open: {e}");
+                std::process::exit(2);
+            }
+        },
+        _ => desktop(port_arg(&args), None),
     }
 }
 
@@ -120,7 +130,7 @@ fn update(uninstall: bool) {
     std::process::exit(status.map(|s| s.code().unwrap_or(1)).unwrap_or(1));
 }
 
-fn desktop(port: u16) {
+fn desktop(port: u16, open: Option<open_request::OpenRequest>) {
     openblocks_core::set_desktop();
     // The server runs on its own runtime thread; the window loads it like any page.
     let rt = Arc::new(tokio::runtime::Runtime::new().expect("tokio"));
@@ -136,6 +146,14 @@ fn desktop(port: u16) {
         });
         real
     });
+    // The server that answers (this one or the one already running) switches to the vault, and any
+    // window it has goes there; a new window starts at the page.
+    if let Some(r) = &open {
+        if let Err(e) = rt.block_on(open_request::send(real, r)) {
+            eprintln!("openblocks open: {e}");
+            std::process::exit(2);
+        }
+    }
     let base = format!("http://127.0.0.1:{real}/");
     let platform = if cfg!(target_os = "macos") {
         "mac"
@@ -144,17 +162,30 @@ fn desktop(port: u16) {
     } else {
         "linux"
     };
-    let start = format!("{base}?desktop={platform}");
+    let mut start: tauri::Url = format!("{base}?desktop={platform}").parse().expect("url");
+    if let Some(p) = open.as_ref().and_then(|r| r.page.as_deref()) {
+        start.query_pairs_mut().append_pair("page", p);
+    }
 
     let rt_keep = rt.clone();
+    let rt_open = rt.clone();
     tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            if let Some(w) = app.get_webview_window("main") {
-                let _ = w.unminimize();
-                let _ = w.show();
-                let _ = w.set_focus();
-            }
-        }))
+        .plugin(tauri_plugin_single_instance::init(
+            move |app, args, _cwd| {
+                // `openblocks open` already asked the server on the usual port. If this app had to use
+                // another one, that request never got here: repeat it.
+                if real != port && args.get(1).is_some_and(|a| a == "open") {
+                    if let Ok(r) = open_request::parse(&args[2..]) {
+                        rt_open.spawn(async move { open_request::send(real, &r).await });
+                    }
+                }
+                if let Some(w) = app.get_webview_window("main") {
+                    let _ = w.unminimize();
+                    let _ = w.show();
+                    let _ = w.set_focus();
+                }
+            },
+        ))
         .plugin(tauri_plugin_dialog::init())
         .setup(move |app| {
             let _ = &rt_keep;
@@ -178,7 +209,7 @@ fn desktop(port: u16) {
                 zh.get_webview_window("main")
                     .is_some_and(|w| w.set_zoom(f).is_ok())
             }));
-            let url: tauri::Url = start.parse().expect("url");
+            let url = start.clone();
             let base_c = base.clone();
             // Only macOS changes the builder below.
             #[allow(unused_mut)]

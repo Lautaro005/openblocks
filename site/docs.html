@@ -3,19 +3,32 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Documentación — OpenBlocks</title>
-  <meta name="title-es" content="Documentación — OpenBlocks">
-  <meta name="title-en" content="Documentation — OpenBlocks">
+  <title>Documentación, OpenBlocks</title>
+  <meta name="title-es" content="Documentación, OpenBlocks">
+  <meta name="title-en" content="Documentation, OpenBlocks">
   <meta name="description" content="Cómo instalar y usar OpenBlocks: vault, editor por bloques, archivos, bases de datos, importar desde Notion, grafo, historial, IA con agentes, MCP y la familia AI WorkStudio.">
+  <meta name="theme-color" content="#f7f7f5" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#191918" media="(prefers-color-scheme: dark)">
   <link rel="icon" href="assets/logo.svg" type="image/svg+xml">
   <link rel="stylesheet" href="assets/site.css">
 </head>
 <body>
-<nav class="nav"><div class="wrap">
-  <a class="brand" href="./"><img src="assets/logo.svg" alt="">OpenBlocks</a>
-  <div class="nav-links"><a href="./#features"><span data-l="es">Funciones</span><span data-l="en">Features</span></a><a href="docs.html">Docs</a><a href="changelog.html">Changelog</a><a href="https://github.com/Lautaro005/openblocks">GitHub</a></div>
-  <div class="nav-right"><div class="lang"><button data-set-lang="es">ES</button><button data-set-lang="en">EN</button></div><a class="btn primary sm" href="./#install"><span data-l="es">Instalar</span><span data-l="en">Install</span></a></div>
-</div></nav>
+<nav class="nav">
+  <div class="wrap">
+    <a class="brand" href="./"><img src="assets/logo.svg" alt="" width="30" height="30">OpenBlocks</a>
+    <div class="nav-links">
+      <a href="./#features"><span data-l="es">Funciones</span><span data-l="en">Features</span></a>
+      <a href="./#ai"><span data-l="es">IA</span><span data-l="en">AI</span></a>
+      <a href="./#family"><span data-l="es">Familia</span><span data-l="en">Family</span></a>
+      <a href="docs.html" aria-current="page">Docs</a>
+      <a href="https://github.com/Lautaro005/openblocks">GitHub</a>
+    </div>
+    <div class="nav-right">
+      <div class="lang"><button data-set-lang="es" aria-label="Español">ES</button><button data-set-lang="en" aria-label="English">EN</button></div>
+      <a class="btn primary" href="./#install"><span data-l="es">Instalar</span><span data-l="en">Install</span></a>
+    </div>
+  </div>
+</nav>
 
 <div class="wrap">
   <header class="page-head"><h1><span data-l="es">Documentación</span><span data-l="en">Documentation</span></h1><p class="muted"><span data-l="es">Todo lo que hace OpenBlocks y cómo funciona por dentro.</span><span data-l="en">Everything OpenBlocks does and how it works inside.</span></p></header>
@@ -211,7 +224,7 @@ codex mcp add openblocks -- openblocks mcp
 <p>Qué vaults: sin opciones, lo que elegiste en Ajustes → Usar con otra IA → En esta compu (el abierto o todos). <code>--all</code> ofrece todos (las herramientas reciben <code>vault</code> y hay una <code>list_vaults</code>); <code>--vault &lt;carpeta&gt;</code>, uno solo. <code>--read-only</code> saca las herramientas que cambian algo. Las ediciones por MCP también guardan historial y la app las muestra al instante.</p>
 <h3>Acceso remoto por URL</h3>
 <p>En Ajustes → <b>Usar con otra IA</b> → <b>Por URL (nube)</b> el mismo servidor MCP se publica para agentes en la nube (Claude.ai, ChatGPT, Manus…), con el mismo panel que brain y AI WorkStudio. OpenBlocks sirve MCP por HTTP en <code>127.0.0.1:47890</code> (JSON, sin SSE) y elegís cómo se publica: <b>Tailscale Funnel</b> (URL fija y gratis, recomendado; en el puerto 443, así la URL queda sin puerto: <code>https://&lt;compu&gt;.&lt;tailnet&gt;.ts.net/&lt;token&gt;/mcp</code>), <b>ngrok</b> (tu authtoken y tu dominio gratis), <b>Cloudflare rápido</b> (<code>*.trycloudflare.com</code>, sin cuenta, la URL cambia) o <b>Cloudflare con nombre</b> (tu dominio), o <i>Solo en esta compu</i>. La URL lleva un token secreto (<code>https://…/&lt;token&gt;/mcp</code>, o <code>Authorization: Bearer &lt;token&gt;</code>); sin él, todo da 404. Arranca en <b>Solo lectura</b>; <b>Probar la URL</b> hace <code>initialize</code> + <code>tools/list</code> por la URL pública. Cambiar el token corta la URL vieja al instante. Los secretos van al túnel por variable de entorno, nunca en la línea de comando. Si el túnel se cae, se vuelve a abrir solo (salvo un error que reintentar no arregla, como un token inválido).</p>
-<p>Tailscale da una sola URL así por compu, y brain, Spaces, OpenBlocks y AI WorkStudio se la turnan: si otra app la tiene, OpenBlocks te dice cuál y te pregunta antes de tomarla; si otra la toma, OpenBlocks apaga su acceso por URL y te dice quién fue. Si tenés AI WorkStudio, lo recomendado es conectar por su URL, que trae a toda la familia.</p>
+<p>Tailscale da una sola URL así por compu, y brain, Lumina, Spaces, OpenBlocks y AI WorkStudio se la turnan: si otra app la tiene, OpenBlocks te dice cuál y te pregunta antes de tomarla; si otra la toma, OpenBlocks apaga su acceso por URL y te dice quién fue. Si tenés AI WorkStudio, lo recomendado es conectar por su URL, que trae a toda la familia.</p>
 <h3>Modelos locales</h3>
 <p>En Ajustes → IA → <b>Modelos locales</b>: Gemma 4 lee el texto de imágenes y PDFs escaneados (adjuntos en el chat o en el vault) para cualquier agente, y sirve de modelo de chat sin nada más instalado; EmbeddingGemma 2 busca imágenes del vault por lo que muestran. Corren con llama.cpp. Si tenés Lumina, se usan su llama.cpp y su Gemma 4; lo que falta se baja a <code>~/.openblocks/models</code>.</p>
 
@@ -247,6 +260,7 @@ codex mcp add openblocks -- openblocks mcp
 <h2 id="cli">Comandos</h2>
 <table>
 <tr><td><code>openblocks</code></td><td>Abre la app</td></tr>
+<tr><td><code>openblocks open &lt;carpeta&gt; [--name NOMBRE] [--page NOTA.md]</code></td><td>Abre una carpeta como vault, en la nota que digas. Es lo que usa brain para «Abrir en OpenBlocks»; no cambia tus notas.</td></tr>
 <tr><td><code>openblocks serve [--port N] [--open]</code></td><td>Solo el servidor (para usarla en el navegador o desde WorkStudio)</td></tr>
 <tr><td><code>openblocks mcp</code></td><td>El vault como servidor MCP</td></tr>
 <tr><td><code>openblocks update</code></td><td>Instala la última versión</td></tr>
@@ -330,12 +344,12 @@ codex mcp add openblocks -- openblocks mcp
 codex mcp add openblocks -- openblocks mcp</code></pre>
 <p>Tools: <code>search_pages</code>, <code>find_by_name</code>, <code>read_page</code>, <code>list_pages</code>, <code>backlinks</code>, <code>find_images</code>, <code>create_page</code>, <code>edit_page</code>, <code>set_property</code>, <code>create_folder</code>, <code>move</code>, <code>delete</code>, <code>read_folder</code>, <code>write_artifact</code>, <code>artifact_template</code>, <code>edit_artifact</code>, <code>read_artifact</code>, <code>check_artifact</code>, <code>write_spreadsheet</code>, plus <code>web_search</code>, <code>web_fetch</code>, <code>brain_search</code>, <code>brain_skills</code>, <code>brain_read</code>, <code>lumina_search</code> with <code>--with</code>. Vaults: with no option, the choice in Settings → Use with another AI → On this computer (the open one or all); <code>--all</code> for every vault (tools take <code>vault</code>, plus <code>list_vaults</code>), <code>--vault &lt;dir&gt;</code> for one. <code>--read-only</code> removes the tools that change anything.</p>
 <p><b>Remote access by URL</b> (Settings → Use with another AI → By URL) publishes the same server for agents in the cloud, with the same panel as brain and AI WorkStudio: Tailscale Funnel (recommended; on port 443, so the URL has no port), ngrok, a quick Cloudflare tunnel or a named one with your domain. The URL carries a secret token (<code>https://…/&lt;token&gt;/mcp</code> or <code>Authorization: Bearer</code>); without it everything answers 404. It starts read-only, <i>Test the URL</i> checks it end to end, and regenerating the token cuts a URL off. Secrets reach the tunnel by environment variable, never on the command line.</p>
-<p>Tailscale gives one such URL per computer, so brain, Spaces, OpenBlocks and AI WorkStudio take turns: if another app has it, OpenBlocks says which one and asks before taking it, and if another app takes it, OpenBlocks turns its URL access off and says who took it. With AI WorkStudio installed, connecting through its URL is recommended: it carries the whole family.</p>
+<p>Tailscale gives one such URL per computer, so brain, Lumina, Spaces, OpenBlocks and AI WorkStudio take turns: if another app has it, OpenBlocks says which one and asks before taking it, and if another app takes it, OpenBlocks turns its URL access off and says who took it. With AI WorkStudio installed, connecting through its URL is recommended: it carries the whole family.</p>
 <p><b>Local models</b> (Settings → AI): Gemma 4 reads images and scanned PDFs for every agent and works as a chat model on its own; EmbeddingGemma 2 finds images by what they show. They run with llama.cpp, reusing Lumina's llama.cpp and Gemma 4 when Lumina is installed.</p>
 <h2 id="family-en">WorkStudio family</h2>
 <p>Settings → Family: register OpenBlocks in AI WorkStudio (<code>~/.workstudio/apps.json</code>), search brain and Lumina from the chat (with brain, agents also follow your skills), bring them into a page with <code>/lumina</code>, <code>/brain</code> and <code>/skill</code>, save pages to brain, and send pages to OpenCue agents.</p>
 <h2 id="cli-en">Commands</h2>
-<p><code>openblocks</code>, <code>openblocks serve [--port N] [--open]</code>, <code>openblocks mcp</code>, <code>openblocks update</code>, <code>openblocks uninstall</code>, <code>openblocks --version</code>.</p>
+<p><code>openblocks</code>, <code>openblocks open &lt;folder&gt; [--name NAME] [--page NOTE.md]</code> (opens a folder as the vault, at a page; brain uses it for “Open in OpenBlocks”, and it never changes your notes), <code>openblocks serve [--port N] [--open]</code>, <code>openblocks mcp</code>, <code>openblocks update</code>, <code>openblocks uninstall</code>, <code>openblocks --version</code>.</p>
 <h2 id="data-en">Where your data lives</h2>
 <p>Pages and files in your vault; history, trash, chats and views in <code>&lt;vault&gt;/.openblocks/</code>; settings and API keys in <code>~/.openblocks/settings.json</code> (mode 600).</p>
 <h2 id="trouble-en">Troubleshooting</h2>
@@ -344,12 +358,17 @@ codex mcp add openblocks -- openblocks mcp</code></pre>
     </article>
   </div>
 </div>
-<footer><div class="wrap foot">
-  <div><a class="brand" href="./"><img src="assets/logo.svg" alt="">OpenBlocks</a></div>
-  <div><h4>Docs</h4><a href="changelog.html">Changelog</a><a href="llms.txt">llms.txt</a></div>
-  <div><h4><span data-l="es">Proyecto</span><span data-l="en">Project</span></h4><a href="https://github.com/Lautaro005/openblocks">GitHub</a><a href="privacy.html"><span data-l="es">Privacidad</span><span data-l="en">Privacy</span></a></div>
-  <div></div>
-</div></footer>
+<footer>
+  <div class="wrap foot">
+    <div>
+      <a class="brand" href="./"><img src="assets/logo.svg" alt="" width="30" height="30">OpenBlocks</a>
+      <p><span data-l="es">Notas en bloques sobre tu propia carpeta de Markdown.</span><span data-l="en">Block notes on your own Markdown folder.</span> <span data-version></span></p>
+    </div>
+    <div><h2><span data-l="es">Producto</span><span data-l="en">Product</span></h2><a href="docs.html">Docs</a><a href="changelog.html">Changelog</a><a href="https://github.com/Lautaro005/openblocks/releases"><span data-l="es">Descargas</span><span data-l="en">Downloads</span></a><a href="llms.txt">llms.txt</a></div>
+    <div><h2><span data-l="es">Familia</span><span data-l="en">Family</span></h2><a href="https://lautaro005.github.io/workstudio/">AI WorkStudio</a><a href="https://lautaro005.github.io/brain/">brain</a><a href="https://lautaro005.github.io/lumina/">Lumina</a><a href="https://lautaro005.github.io/opencue/">OpenCue</a><a href="https://lautaro005.github.io/Spaces/">Spaces</a></div>
+    <div><h2><span data-l="es">Proyecto</span><span data-l="en">Project</span></h2><a href="https://github.com/Lautaro005/openblocks">GitHub</a><a href="privacy.html"><span data-l="es">Privacidad</span><span data-l="en">Privacy</span></a><a href="https://github.com/Lautaro005/openblocks/blob/main/SECURITY.md"><span data-l="es">Seguridad</span><span data-l="en">Security</span></a><a href="https://github.com/Lautaro005/openblocks/blob/main/LICENSE"><span data-l="es">Licencia</span><span data-l="en">License</span></a></div>
+  </div>
+</footer>
 <script src="assets/site.js"></script>
 </body>
 </html>

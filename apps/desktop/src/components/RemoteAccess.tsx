@@ -73,7 +73,7 @@ const MISSING: Record<string, string> = {
 };
 
 /** Apps of the family that can hold the Tailscale URL. */
-const APP_NAMES: Record<string, string> = { brain: "brain", spaces: "Spaces", openblocks: "OpenBlocks", workstudio: "AI WorkStudio" };
+const APP_NAMES: Record<string, string> = { brain: "brain", lumina: "Lumina", spaces: "Spaces", openblocks: "OpenBlocks", workstudio: "AI WorkStudio" };
 
 /** `prefix:app` → `app` (the codes `funnel_taken:` and `funnel_kept:`). */
 const after = (s: string, prefix: string) => (s.startsWith(prefix) ? s.slice(prefix.length) : "");

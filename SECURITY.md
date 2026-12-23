@@ -65,7 +65,7 @@ reproduce and the impact you expect. Remove API keys, page contents and personal
   the token is masked in the tunnel log. `cloudflared` is taken from your PATH or downloaded from Cloudflare's
   official GitHub release and checked against the SHA256 Cloudflare publishes. A way to call a tool without the token,
   to get around read-only, or to reach the app's API through the tunnel is a vulnerability.
-- **One Tailscale URL for the family (0.1.10).** brain, Spaces, OpenBlocks and AI WorkStudio share Funnel's port 443
+- **One Tailscale URL for the family (0.1.10).** brain, Lumina, Spaces, OpenBlocks and AI WorkStudio share Funnel's port 443
   through `~/.workstudio-family/funnel.json`, which holds only an app name and a time (no token, no URL). OpenBlocks
   never takes the URL from another app unless you ask, and a newer claim from another app can only turn OpenBlocks' own
   URL access **off**, never on. Any program running as you can write that file, so the worst it can do is switch URL

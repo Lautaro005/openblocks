@@ -391,7 +391,7 @@ async fn tailscale_base() -> Option<String> {
 
 // ---------- one Tailscale URL for the whole family ----------
 //
-// brain, Spaces, OpenBlocks and AI WorkStudio all publish on Funnel port 443, and only one can hold it. The
+// brain, Lumina, Spaces, OpenBlocks and AI WorkStudio all publish on Funnel port 443, and only one can hold it. The
 // app that takes it writes `~/.workstudio-family/funnel.json` (`{"owner": "<app>", "at": <ms>}`);
 // every app checks that file while it holds the URL and, if another app claimed it later, turns
 // its own URL access off and says so in Settings. brain (`remote.py`), Spaces and
@@ -402,6 +402,7 @@ pub fn app_of_port(p: u16) -> Option<&'static str> {
     match p {
         p if p == port() => Some(ME),
         8770 => Some("brain"),
+        47790 => Some("lumina"),
         47890 => Some("openblocks"),
         47991 => Some("spaces"),
         8771..=8801 => Some("workstudio"),
@@ -1107,14 +1108,19 @@ fn not_found() -> Response {
 
 async fn handle(axum::extract::State(st): axum::extract::State<Shared>, req: Request) -> Response {
     let c = load();
+    if !c.enabled {
+        // Turned off, or another app of the family took the URL: the listener stays, the answers don't.
+        return not_found();
+    }
     let path = req.uri().path().to_string();
     let tok = c.token.as_bytes();
     let seg_ok = {
         let p = path.trim_start_matches('/');
         let (seg, rest) = p.split_once('/').unwrap_or((p, ""));
-        ct_eq(seg.as_bytes(), tok) && rest == "mcp"
+        // Some clients add a slash at the end of the URL.
+        ct_eq(seg.as_bytes(), tok) && matches!(rest, "mcp" | "mcp/")
     };
-    let bearer_ok = path == "/mcp"
+    let bearer_ok = matches!(path.as_str(), "/mcp" | "/mcp/")
         && req
             .headers()
             .get("authorization")
@@ -1131,7 +1137,7 @@ async fn handle(axum::extract::State(st): axum::extract::State<Shared>, req: Req
         Method::POST => {}
         Method::DELETE => return StatusCode::OK.into_response(),
         // No server-to-client stream: answers come back in the POST.
-        _ => return StatusCode::METHOD_NOT_ALLOWED.into_response(),
+        _ => return (StatusCode::METHOD_NOT_ALLOWED, [("allow", "POST")]).into_response(),
     }
     let body = match axum::body::to_bytes(req.into_body(), 8 * 1024 * 1024).await {
         Ok(b) => b,
@@ -1387,7 +1393,7 @@ mod tests {
             "Web": {"pc.tail.ts.net:443": {"Handlers": {"/": {"Proxy": "http://127.0.0.1:8771/"}}}}
         });
         assert_eq!(funnel_holder(&ws, None).as_deref(), Some("workstudio"));
-        for (port, app) in [(47991, "spaces"), (47890, "openblocks")] {
+        for (port, app) in [(47991, "spaces"), (47890, "openblocks"), (47790, "lumina")] {
             let v = json!({
                 "TCP": {"443": {"HTTPS": true}},
                 "Web": {"pc.tail.ts.net:443": {"Handlers": {"/": {"Proxy": format!("http://127.0.0.1:{port}")}}}}

@@ -73,7 +73,7 @@ export function Settings() {
           ))}
         </nav>
         <div className="settings-body">
-          <button className="btn-icon settings-close" onClick={close}>
+          <button className="btn-icon settings-close" aria-label={t("Cerrar")} onClick={close}>
             <X size={18} />
           </button>
           {tab === "general" && <General />}
@@ -93,13 +93,16 @@ export function Settings() {
 }
 
 export function Row({ label, hint, children, stack }: { label: string; hint?: string; children: React.ReactNode; stack?: boolean }) {
+  // A field without a label of its own takes the row's, so a screen reader can name it.
+  const named = (el: HTMLDivElement | null) =>
+    el?.querySelectorAll("input:not([aria-label]), textarea:not([aria-label]), select:not([aria-label]), .toggle-sw:not([aria-label])").forEach((f) => f.setAttribute("aria-label", label));
   return (
     <div className={`set-row ${stack ? "stack" : ""}`}>
       <div className="set-label">
         <b>{label}</b>
         {hint && <span>{hint}</span>}
       </div>
-      <div className="set-control">{children}</div>
+      <div className="set-control" ref={named}>{children}</div>
     </div>
   );
 }
@@ -116,15 +119,16 @@ export function Seg({ value, options, onChange }: { value: string; options: [str
   );
 }
 
-export function Toggle({ on, onChange }: { on: boolean; onChange: (v: boolean) => void }) {
-  return <button className={`toggle-sw ${on ? "on" : ""}`} onClick={() => onChange(!on)} role="switch" aria-checked={on} />;
+export function Toggle({ on, onChange, label }: { on: boolean; onChange: (v: boolean) => void; label?: string }) {
+  return <button className={`toggle-sw ${on ? "on" : ""}`} onClick={() => onChange(!on)} role="switch" aria-checked={on} aria-label={label} />;
 }
 
 const PALETTES: [string, string, string[]][] = [
-  ["warm", "Cálida", ["#fbfaf7", "#f4f2ed", "#1d1c1a", "#c2410c"]],
-  ["neutral", "Neutra", ["#fafafa", "#f3f4f6", "#16181d", "#c2410c"]],
-  ["sepia", "Sepia", ["#f6efe2", "#efe6d5", "#3b2f22", "#c2410c"]],
-  ["contrast", "Alto contraste", ["#ffffff", "#ebebeb", "#000000", "#c2410c"]],
+  ["blocks", "Bloques", ["#ececea", "#ffffff", "#111111", "#0f9d63"]],
+  ["warm", "Cálida", ["#fbfaf7", "#f4f2ed", "#1d1c1a", "#0f9d63"]],
+  ["neutral", "Neutra", ["#fafafa", "#f3f4f6", "#16181d", "#0f9d63"]],
+  ["sepia", "Sepia", ["#f6efe2", "#efe6d5", "#3b2f22", "#0f9d63"]],
+  ["contrast", "Alto contraste", ["#ffffff", "#ebebeb", "#000000", "#0f9d63"]],
 ];
 
 /** "Other…" font: fonts imported from Google Fonts (downloaded once, kept on this computer),
@@ -259,7 +263,7 @@ function Look() {
               key={hex || "default"}
               className={`accent-dot ${a.accent === hex ? "on" : ""}`}
               title={t(name)}
-              style={{ background: hex || "#c2410c" }}
+              style={{ background: hex || "#0f9d63" }}
               onClick={() => set({ accent: hex })}
             />
           ))}
@@ -267,7 +271,7 @@ function Look() {
             type="color"
             className="accent-custom"
             title={t("Otro color")}
-            value={a.accent || "#c2410c"}
+            value={a.accent || "#0f9d63"}
             onChange={(e) => set({ accent: e.target.value })}
           />
         </div>
@@ -278,29 +282,29 @@ function Look() {
         <div className="set-col">
           <Seg
             value={a.textFont}
-            options={[["sans", "Source Sans"], ["system", t("Sistema")], ["serif", "Serif"], ["mono", "Mono"], ["custom", t("Otra…")]]}
+            options={[["archivo", "Archivo"], ["sans", "Source Sans"], ["system", t("Sistema")], ["serif", "Serif"], ["mono", "Mono"], ["custom", t("Otra…")]]}
             onChange={(v) => set({ textFont: v as Appearance["textFont"] })}
           />
           {a.textFont === "custom" && <FontPicker current={a.customFont} onPick={(f) => set({ customFont: f })} />}
         </div>
       </Row>
-      <Row label={t("Títulos")}>
+      <Row label={t("Títulos")} stack>
         <Seg
           value={a.headingFont}
-          options={[["rounded", "Nunito"], ["same", t("Como el texto")], ["serif", "Serif"], ["system", t("Sistema")]]}
+          options={[["archivo", t("Archivo ancha")], ["rounded", "Nunito"], ["same", t("Como el texto")], ["serif", "Serif"], ["system", t("Sistema")]]}
           onChange={(v) => set({ headingFont: v as Appearance["headingFont"] })}
         />
       </Row>
       <Row label={t("Interfaz")} hint={t("Menús, barra lateral y botones.")}>
-        <Seg value={a.uiFont} options={[["sans", "Source Sans"], ["system", t("Sistema")]]} onChange={(v) => set({ uiFont: v as Appearance["uiFont"] })} />
+        <Seg value={a.uiFont} options={[["archivo", "Archivo"], ["sans", "Source Sans"], ["system", t("Sistema")]]} onChange={(v) => set({ uiFont: v as Appearance["uiFont"] })} />
       </Row>
       <Row label={t("Tamaño del texto")}>
         <div className="stepper">
-          <button className="btn-icon sm" onClick={() => set({ textSize: Math.max(12, Math.round((a.textSize - 0.5) * 2) / 2) })}>
+          <button className="btn-icon sm" title={t("Achicar el texto")} onClick={() => set({ textSize: Math.max(12, Math.round((a.textSize - 0.5) * 2) / 2) })}>
             <Minus size={14} />
           </button>
           <input type="range" className="range" min={12} max={24} step={0.5} value={a.textSize} onChange={(e) => set({ textSize: Number(e.target.value) })} />
-          <button className="btn-icon sm" onClick={() => set({ textSize: Math.min(24, Math.round((a.textSize + 0.5) * 2) / 2) })}>
+          <button className="btn-icon sm" title={t("Agrandar el texto")} onClick={() => set({ textSize: Math.min(24, Math.round((a.textSize + 0.5) * 2) / 2) })}>
             <Plus size={14} />
           </button>
           <span className="zoom-val">{a.textSize} px</span>
@@ -746,7 +750,7 @@ function Secret({ value, placeholder, onSave }: { value: string; placeholder: st
   return (
     <div className="secret">
       <input className="input" type={show ? "text" : "password"} value={v} placeholder={placeholder} onChange={(e) => setV(e.target.value)} onBlur={() => v !== value && onSave(v)} />
-      <button className="btn-icon sm" onClick={() => setShow(!show)}>
+      <button className="btn-icon sm" title={show ? t("Ocultar la clave") : t("Mostrar la clave")} onClick={() => setShow(!show)}>
         {show ? <EyeSlash size={15} /> : <Eye size={15} />}
       </button>
     </div>
@@ -863,9 +867,10 @@ export function CopyCmd({ cmd }: { cmd: string }) {
   const [ok, setOk] = useState(false);
   return (
     <div className="cmd">
-      <code>{cmd}</code>
+      <code tabIndex={0}>{cmd}</code>
       <button
         className="btn-icon sm"
+        aria-label={t("Copiar")}
         onClick={() => {
           navigator.clipboard.writeText(cmd);
           setOk(true);
@@ -920,7 +925,7 @@ function FamilyTab() {
                   <ArrowSquareOut size={14} /> {t("Abrir")}
                 </button>
               )}
-              {id !== "workstudio" && <Toggle on={fam[id] !== false} onChange={(v) => save({ [id]: v })} />}
+              {id !== "workstudio" && <Toggle label={name} on={fam[id] !== false} onChange={(v) => save({ [id]: v })} />}
             </div>
             <p className="fam-desc">{desc}</p>
             {id === "workstudio" && a.installed && (
@@ -989,11 +994,11 @@ function LlamaCpp({ ai, save }: { ai: any; save: (p: any) => Promise<void> }) {
                 : t("{n} archivos de modelo en tu disco: bajá llama.cpp abajo para usarlos sin la app.", { n: l.files.length }))}
           </span>
           {l.files.length > 0 && (
-            <button className="btn ghost xs" onClick={() => setOpen(!open)}>
+            <button className="btn ghost xs" aria-expanded={open} onClick={() => setOpen(!open)}>
               {open ? t("Ocultar") : t("Ver")}
             </button>
           )}
-          <button className="btn ghost xs" onClick={load}>
+          <button className="btn ghost xs" title={t("Recargar")} onClick={load}>
             <ArrowsClockwise size={12} />
           </button>
         </div>

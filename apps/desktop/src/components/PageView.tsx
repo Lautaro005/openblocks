@@ -19,6 +19,8 @@ export function PageView({ path, onSaveState }: { path: string; onSaveState: (s:
   const base = useRef(0);
   const lastSaved = useRef("");
   const pathRef = useRef(path);
+  /** The vault this page was read from: what is left to save goes back there. */
+  const vault = useRef(useStore.getState().status?.vault?.path);
   pathRef.current = path;
 
   const load = useCallback(async (p: string) => {
@@ -45,7 +47,7 @@ export function PageView({ path, onSaveState }: { path: string; onSaveState: (s:
     }
     onSaveState("saving");
     try {
-      const r = await api.savePage(p, body, null, base.current);
+      const r = await api.savePage(p, body, null, base.current, vault.current);
       base.current = r.mtime;
       lastSaved.current = body;
       onSaveState("saved", Date.now() / 1000);
@@ -79,7 +81,11 @@ export function PageView({ path, onSaveState }: { path: string; onSaveState: (s:
       if (pending.current != null) flush();
     };
     window.addEventListener("beforeunload", before);
-    return () => window.removeEventListener("beforeunload", before);
+    window.addEventListener("ob-flush", before);
+    return () => {
+      window.removeEventListener("beforeunload", before);
+      window.removeEventListener("ob-flush", before);
+    };
   }, [flush]);
 
   // Edited by another program or an agent: reload if we have nothing unsaved.
@@ -112,7 +118,7 @@ export function PageView({ path, onSaveState }: { path: string; onSaveState: (s:
 
   return (
     <article className="page">
-      <Title key={page.path} page={page} autoFocus={renaming === page.path} onEnter={() => ed.current?.focusStart()} />
+      <Title key={"title:" + page.path} page={page} autoFocus={renaming === page.path} onEnter={() => ed.current?.focusStart()} />
       <Properties page={page} onChanged={() => load(path)} />
       <Editor key={page.path} ref={ed} page={page} onChange={onChange} spellcheck={settings?.spellcheck !== false} />
       <Backlinks path={page.path} />
@@ -130,8 +136,18 @@ function Title({ page, autoFocus, onEnter }: { page: Page; autoFocus: boolean; o
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
-    el.style.height = "0";
-    el.style.height = el.scrollHeight + "px";
+    const fit = () => {
+      el.style.height = "0";
+      el.style.height = el.scrollHeight + "px";
+    };
+    fit();
+    // The title wraps differently when a panel opens or the window changes.
+    let w = el.clientWidth;
+    const ro = new ResizeObserver(() => {
+      if (el.clientWidth !== w) ((w = el.clientWidth), fit());
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
   }, [v]);
   useEffect(() => {
     if (autoFocus) {
@@ -269,6 +285,7 @@ function PropRow({ p, disabled, onSave, onRemove }: { p: Prop; disabled: boolean
                 {String(x)}
                 {!disabled && (
                   <button
+                    aria-label={t("Quitar {x}", { x: String(x) })}
                     onClick={() => {
                       const arr = (Array.isArray(p.value) ? [...p.value] : []) as unknown[];
                       arr.splice(i, 1);
