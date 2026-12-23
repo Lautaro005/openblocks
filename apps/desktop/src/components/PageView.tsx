@@ -19,6 +19,8 @@ export function PageView({ path, onSaveState }: { path: string; onSaveState: (s:
   const base = useRef(0);
   const lastSaved = useRef("");
   const pathRef = useRef(path);
+  /** The vault this page was read from: what is left to save goes back there. */
+  const vault = useRef(useStore.getState().status?.vault?.path);
   pathRef.current = path;
 
   const load = useCallback(async (p: string) => {
@@ -45,7 +47,7 @@ export function PageView({ path, onSaveState }: { path: string; onSaveState: (s:
     }
     onSaveState("saving");
     try {
-      const r = await api.savePage(p, body, null, base.current);
+      const r = await api.savePage(p, body, null, base.current, vault.current);
       base.current = r.mtime;
       lastSaved.current = body;
       onSaveState("saved", Date.now() / 1000);
@@ -79,7 +81,11 @@ export function PageView({ path, onSaveState }: { path: string; onSaveState: (s:
       if (pending.current != null) flush();
     };
     window.addEventListener("beforeunload", before);
-    return () => window.removeEventListener("beforeunload", before);
+    window.addEventListener("ob-flush", before);
+    return () => {
+      window.removeEventListener("beforeunload", before);
+      window.removeEventListener("ob-flush", before);
+    };
   }, [flush]);
 
   // Edited by another program or an agent: reload if we have nothing unsaved.

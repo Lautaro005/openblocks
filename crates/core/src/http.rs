@@ -4,7 +4,7 @@
 
 use std::convert::Infallible;
 use std::net::SocketAddr;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use axum::body::Bytes;
@@ -176,6 +176,8 @@ async fn status(State(st): State<Shared>) -> Json<Value> {
         "onboarded": s.onboarded,
         "english": s.english(),
         "platform": std::env::consts::OS,
+        // What other apps can ask for: `open` = `openblocks open <folder>`.
+        "features": ["open"],
     }))
 }
 
@@ -204,6 +206,11 @@ async fn pick(State(st): State<Shared>) -> R {
 #[derive(Deserialize)]
 struct OpenVault {
     path: String,
+    /// Show it in the open windows too, at `page` (another program asked for it).
+    #[serde(default)]
+    show: bool,
+    #[serde(default)]
+    page: Option<String>,
     #[serde(default)]
     name: Option<String>,
     #[serde(default)]
@@ -218,6 +225,7 @@ async fn open_vault(State(st): State<Shared>, Json(b): Json<OpenVault>) -> R {
             "elegí una carpeta".into(),
         ));
     }
+    let before = st.vault().map(|v| v.root.clone());
     let st2 = st.clone();
     let v = tokio::task::spawn_blocking(move || st2.open_vault(&p, b.name, b.guide))
         .await
@@ -226,6 +234,12 @@ async fn open_vault(State(st): State<Shared>, Json(b): Json<OpenVault>) -> R {
         let mut s = st.settings.write().unwrap();
         s.onboarded = true;
         settings::save(&s);
+    }
+    if b.show {
+        let _ = st.events.send(crate::Event::Show {
+            switched: before.as_ref() != Some(&v.root),
+            page: b.page.filter(|p| v.abs(p).is_ok_and(|a| a.is_file())),
+        });
     }
     Ok(Json(
         json!({"path": v.root, "name": v.name(), "stats": v.stats()}),
@@ -273,6 +287,10 @@ async fn get_page(State(st): State<Shared>, Query(q): Query<PathQ>) -> R {
 #[derive(Deserialize)]
 struct SavePage {
     path: String,
+    /// The vault the text belongs to. Another program can switch vaults while a window still has
+    /// something to save: it must land in its own vault, not in the one that is open now.
+    #[serde(default)]
+    vault: Option<PathBuf>,
     body: String,
     #[serde(default)]
     props: Option<Vec<Value>>,
@@ -281,7 +299,23 @@ struct SavePage {
 }
 
 async fn save_page(State(st): State<Shared>, Json(b): Json<SavePage>) -> R {
-    let v = vault(&st)?;
+    let mut v = vault(&st)?;
+    if let Some(own) = b.vault.as_ref().filter(|p| **p != v.root) {
+        let known = st
+            .settings
+            .read()
+            .unwrap()
+            .vaults
+            .iter()
+            .any(|x| x.path == *own && x.path.is_dir());
+        if !known {
+            return Err(ApiError(
+                StatusCode::CONFLICT,
+                "esa página es de otro vault".into(),
+            ));
+        }
+        v = Arc::new(Vault::open(own, None, false)?);
+    }
     // Refuse to overwrite a newer version written by another program.
     if let Some(base) = b.base {
         if let Ok(cur) = v.read_page(&b.path) {

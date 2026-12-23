@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { api, type Model, type Status, type TreeNode, stem } from "./api";
+import { api, idle, type Model, type Status, type TreeNode, stem } from "./api";
 import { resolveLang, setLang, t, type Lang } from "./i18n";
 import { applyAppearance } from "./appearance";
 
@@ -212,6 +212,13 @@ export const useStore = create<State>((set, get) => ({
           }
         } catch {}
       }
+      // `openblocks open … --page`: the window starts at that page.
+      const asked = new URLSearchParams(location.search).get("page");
+      if (asked) {
+        history.replaceState(null, "", location.pathname);
+        const r: Route = { kind: "page", path: asked };
+        if (ok(r)) get().go(r);
+      }
     }
     useStore.subscribe((s, prev) => {
       if (s.route !== prev.route || s.tabs !== prev.tabs || s.tabIdx !== prev.tabIdx) saveTabs();
@@ -228,6 +235,13 @@ export const useStore = create<State>((set, get) => ({
           set((s) => ({ external: { n: s.external.n + 1, paths: ev.paths } }));
         }
         if (ev.kind === "vault") get().refreshStatus();
+        // Another program asked for a vault or a page (brain's "Open in OpenBlocks").
+        if (ev.kind === "show") {
+          if (ev.switched) {
+            window.dispatchEvent(new Event("ob-flush"));
+            idle().then(() => location.replace("/" + (ev.page ? "?page=" + encodeURIComponent(ev.page) : "")));
+          } else if (ev.page) get().openPath(ev.page, "page");
+        }
         // An agent wrote an artifact: run it hidden and tell the server what broke.
         if (ev.kind === "probe" && ev.id && ev.path) import("./artifactBridge").then((m) => m.runProbe(ev.id, ev.path));
       } catch {}

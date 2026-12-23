@@ -2,6 +2,26 @@
 
 All notable changes to OpenBlocks. Dates are YYYY-MM-DD.
 
+## [0.2.0] — 2026-12-23
+
+### New
+- **A new look: your notes as a stack of blocks.** Home, pages, folders, the graph, Settings and every menu were
+  redrawn around the thing OpenBlocks is made of: pieces with a border that stack. New type (Archivo) and colors
+  (black, white, green and yellow), in light and dark. Nothing was removed, and everything is where it was. If you
+  prefer the old colors, they are in Settings → Appearance as **Warm**.
+- **Works in a narrow window.** At phone width the sidebar opens over the page and Settings becomes one column.
+- **Open in OpenBlocks.** brain can open its vault here with one click. Any program can:
+  `openblocks open <folder> [--name NAME] [--page NOTE.md]` opens a folder as the vault, at a page, in the window that is
+  already open or in a new one. Opening never changes your notes.
+- **New website**, with blocks you can move to see the Markdown they write.
+- **Lumina takes turns with the Tailscale URL too**: OpenBlocks shows its name when Lumina has it.
+
+### Fixed
+- If another vault was opened while a page still had unsaved text, that text could be written to a page of the same
+  name in the other vault. It now always goes back to the vault it came from.
+- Access by URL: an address that ends in `/mcp/` works too, and once URL access is off (or another app of the family
+  took the URL) OpenBlocks stops answering on it at once.
+
 ## [0.1.10] — 2026-12-22
 
 ### Fixed

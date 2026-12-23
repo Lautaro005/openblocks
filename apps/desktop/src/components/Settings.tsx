@@ -119,8 +119,8 @@ export function Seg({ value, options, onChange }: { value: string; options: [str
   );
 }
 
-export function Toggle({ on, onChange }: { on: boolean; onChange: (v: boolean) => void }) {
-  return <button className={`toggle-sw ${on ? "on" : ""}`} onClick={() => onChange(!on)} role="switch" aria-checked={on} />;
+export function Toggle({ on, onChange, label }: { on: boolean; onChange: (v: boolean) => void; label?: string }) {
+  return <button className={`toggle-sw ${on ? "on" : ""}`} onClick={() => onChange(!on)} role="switch" aria-checked={on} aria-label={label} />;
 }
 
 const PALETTES: [string, string, string[]][] = [
@@ -300,11 +300,11 @@ function Look() {
       </Row>
       <Row label={t("Tamaño del texto")}>
         <div className="stepper">
-          <button className="btn-icon sm" onClick={() => set({ textSize: Math.max(12, Math.round((a.textSize - 0.5) * 2) / 2) })}>
+          <button className="btn-icon sm" title={t("Achicar el texto")} onClick={() => set({ textSize: Math.max(12, Math.round((a.textSize - 0.5) * 2) / 2) })}>
             <Minus size={14} />
           </button>
           <input type="range" className="range" min={12} max={24} step={0.5} value={a.textSize} onChange={(e) => set({ textSize: Number(e.target.value) })} />
-          <button className="btn-icon sm" onClick={() => set({ textSize: Math.min(24, Math.round((a.textSize + 0.5) * 2) / 2) })}>
+          <button className="btn-icon sm" title={t("Agrandar el texto")} onClick={() => set({ textSize: Math.min(24, Math.round((a.textSize + 0.5) * 2) / 2) })}>
             <Plus size={14} />
           </button>
           <span className="zoom-val">{a.textSize} px</span>
@@ -750,7 +750,7 @@ function Secret({ value, placeholder, onSave }: { value: string; placeholder: st
   return (
     <div className="secret">
       <input className="input" type={show ? "text" : "password"} value={v} placeholder={placeholder} onChange={(e) => setV(e.target.value)} onBlur={() => v !== value && onSave(v)} />
-      <button className="btn-icon sm" onClick={() => setShow(!show)}>
+      <button className="btn-icon sm" title={show ? t("Ocultar la clave") : t("Mostrar la clave")} onClick={() => setShow(!show)}>
         {show ? <EyeSlash size={15} /> : <Eye size={15} />}
       </button>
     </div>
@@ -925,7 +925,7 @@ function FamilyTab() {
                   <ArrowSquareOut size={14} /> {t("Abrir")}
                 </button>
               )}
-              {id !== "workstudio" && <Toggle on={fam[id] !== false} onChange={(v) => save({ [id]: v })} />}
+              {id !== "workstudio" && <Toggle label={name} on={fam[id] !== false} onChange={(v) => save({ [id]: v })} />}
             </div>
             <p className="fam-desc">{desc}</p>
             {id === "workstudio" && a.installed && (
@@ -994,11 +994,11 @@ function LlamaCpp({ ai, save }: { ai: any; save: (p: any) => Promise<void> }) {
                 : t("{n} archivos de modelo en tu disco: bajá llama.cpp abajo para usarlos sin la app.", { n: l.files.length }))}
           </span>
           {l.files.length > 0 && (
-            <button className="btn ghost xs" onClick={() => setOpen(!open)}>
+            <button className="btn ghost xs" aria-expanded={open} onClick={() => setOpen(!open)}>
               {open ? t("Ocultar") : t("Ver")}
             </button>
           )}
-          <button className="btn ghost xs" onClick={load}>
+          <button className="btn ghost xs" title={t("Recargar")} onClick={load}>
             <ArrowsClockwise size={12} />
           </button>
         </div>

@@ -24,7 +24,7 @@ macOS, Windows and Linux.</p>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/screenshot-dark.png">
-  <img alt="OpenBlocks: a page with properties, a callout and tasks, and the AI assistant after editing the page" src="assets/screenshot-light.png">
+  <img alt="OpenBlocks: a page built from stacked blocks, with its properties, a callout and a list of tasks" src="assets/screenshot-light.png">
 </picture>
 
 ## Install
@@ -96,6 +96,11 @@ and opens any of them in one click — brain and Lumina start through their own 
 - **[OpenCue](https://github.com/Lautaro005/opencue)** — your agents show up in the model picker and work inside
   OpenBlocks with their own model, instructions and memory, using the vault tools.
 
+**Open in OpenBlocks.** brain opens its own vault here with one click. Any program can do the same:
+`openblocks open <folder> [--name NAME] [--page NOTE.md]` opens a folder as the vault, at a page of it, in the window
+that is already open or in a new one. Opening never changes your notes; OpenBlocks keeps its own things in
+`<folder>/.openblocks/`.
+
 ## Use it with your agents (MCP)
 
 ```bash
@@ -125,7 +130,7 @@ authtoken and free domain), a **quick Cloudflare** tunnel (`*.trycloudflare.com`
 **read-only**; *Test the URL* runs `initialize` + `tools/list` through the public URL. Regenerate the token to cut off a
 URL. Secrets go to the tunnel by environment variable, never on the command line.
 
-Tailscale gives **one URL like that per computer**, so brain, Spaces, OpenBlocks and AI WorkStudio take turns: if
+Tailscale gives **one URL like that per computer**, so brain, Lumina, Spaces, OpenBlocks and AI WorkStudio take turns: if
 another app has it, Settings says which one and asks before taking it; when another app takes it from OpenBlocks, its URL
 access turns off and Settings tells you who took it. With AI WorkStudio installed, connect your AI to WorkStudio's URL:
 it carries OpenBlocks and the rest of the family at once.
